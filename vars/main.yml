@@ -4,6 +4,7 @@ _pangolin_dashboard_url: "https://{{ pangolin_dashboard_domain }}"
 _pangolin_config:
   gerbil:
     start_port: "{{ pangolin_wireguard_port }}"
+    clients_start_port: "{{ pangolin_clients_port }}"
     base_endpoint: "{{ pangolin_dashboard_domain }}"
   app:
     dashboard_url: "{{ _pangolin_dashboard_url }}"
@@ -83,6 +84,7 @@ _pangolin_traefik_config:
 
 _pangolin_published_ports: >-
   {{ [pangolin_http_port ~ ':80', pangolin_https_port ~ ':443',
-      pangolin_wireguard_port ~ ':51820/udp', pangolin_clients_port ~ ':21820/udp']
+      pangolin_wireguard_port ~ ':' ~ pangolin_wireguard_port ~ '/udp',
+      pangolin_clients_port ~ ':' ~ pangolin_clients_port ~ '/udp']
      + pangolin_raw_tcp_ports | map('regex_replace', '^(.*)$', '\1:\1/tcp') | list
      + pangolin_raw_udp_ports | map('regex_replace', '^(.*)$', '\1:\1/udp') | list }}

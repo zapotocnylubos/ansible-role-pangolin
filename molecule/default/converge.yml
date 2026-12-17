@@ -8,6 +8,9 @@
     pangolin_server_secret: molecule-secret-not-for-production-0123456789
     pangolin_acme_email: admin@example.test
     pangolin_acme_ca_server: https://acme-staging-v02.api.letsencrypt.org/directory
+    # Non-default tunnel ports prove each is published to the port Gerbil really listens on.
+    pangolin_wireguard_port: 51830
+    pangolin_clients_port: 21830
     pangolin_raw_tcp_ports:
       - 1602
   tasks:
