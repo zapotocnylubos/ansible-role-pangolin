@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.0.1 (2026-12-17)
+
+- Security: Traefik reads its routes from Pangolin with a bearer token, so the config with every backend and header
+  value is no longer readable by anything that reaches Pangolin's internal port. traefik.yml is now root-only.
+- Fix: a non-default WireGuard or clients port is published to the port Gerbil listens on, and `clients_start_port`
+  is written to config.yml.
+- Fix: required values fail at the start of the run instead of as an unhealthy service; booleans and ports given as
+  strings reach config.yml with the right type.
+- Fix: a `$` in a Traefik variable or a Gerbil flag reaches the container instead of being substituted by Compose.
+- Fix: a secret removed from `pangolin_traefik_secrets` is removed from the host.
+- Fix: check mode works on a new host.
+- New: `pangolin_network_name` and `pangolin_remove_orphans`, for moving an existing install.
+- Docs: multiple domains without losing one, a consistent backup with a restore, and migrating from the installer's
+  bind-mount layout.
+
 ## 1.0.0 (2026-12-17)
 
 - Run Pangolin 1.28.3, Gerbil 1.6.0 and Traefik 3.7.21 with the Badger plugin v1.8.0 on Docker Compose.

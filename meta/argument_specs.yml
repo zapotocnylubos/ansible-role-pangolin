@@ -22,12 +22,22 @@ argument_specs:
         type: str
         required: true
         description: The email address Let's Encrypt sends expiry notices to.
+      pangolin_traefik_config_token:
+        type: str
+        no_log: true
+        description: The bearer token Traefik reads its routes from Pangolin with. Empty derives one from the server secret.
       pangolin_dir:
         type: path
         description: Where the stack lives on the host.
       pangolin_project_name:
         type: str
-        description: The Compose project name, which also names the volumes and the network.
+        description: The Compose project name, which also names the volumes.
+      pangolin_network_name:
+        type: str
+        description: The Docker network's name, which containers of local sites join.
+      pangolin_remove_orphans:
+        type: bool
+        description: Remove containers of the project that the compose file no longer lists.
       pangolin_image:
         type: str
         description: The Pangolin image, with an exact version tag.

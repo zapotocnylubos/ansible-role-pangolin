@@ -1,5 +1,7 @@
 ---
+# Check mode reports the restart without running it; the stack may not exist yet.
 - name: Restart pangolin
+  when: not ansible_check_mode
   community.docker.docker_compose_v2:
     project_src: "{{ pangolin_dir }}"
     services:
@@ -9,6 +11,7 @@
     wait_timeout: "{{ pangolin_wait_timeout }}"
 
 - name: Restart traefik
+  when: not ansible_check_mode
   community.docker.docker_compose_v2:
     project_src: "{{ pangolin_dir }}"
     services:

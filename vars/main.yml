@@ -1,16 +1,20 @@
 ---
 _pangolin_dashboard_url: "https://{{ pangolin_dashboard_domain }}"
+# Without it Pangolin serves the Traefik config, every backend and header value, to anything that reaches its internal port.
+_pangolin_traefik_config_token: >-
+  {{ pangolin_traefik_config_token if pangolin_traefik_config_token else
+     (pangolin_server_secret ~ ':traefik-config') | hash('sha256') }}
 
 _pangolin_config:
   gerbil:
-    start_port: "{{ pangolin_wireguard_port }}"
-    clients_start_port: "{{ pangolin_clients_port }}"
+    start_port: "{{ pangolin_wireguard_port | int }}"
+    clients_start_port: "{{ pangolin_clients_port | int }}"
     base_endpoint: "{{ pangolin_dashboard_domain }}"
   app:
     dashboard_url: "{{ _pangolin_dashboard_url }}"
     log_level: "{{ pangolin_log_level }}"
     telemetry:
-      anonymous_usage: "{{ pangolin_telemetry }}"
+      anonymous_usage: "{{ pangolin_telemetry | bool }}"
   domains: "{{ pangolin_domains }}"
   server:
     secret: "{{ pangolin_server_secret }}"
@@ -27,6 +31,8 @@ _pangolin_config:
         - X-CSRF-Token
         - Content-Type
       credentials: false
+  traefik:
+    config_token: "{{ _pangolin_traefik_config_token }}"
   flags: "{{ pangolin_flags }}"
 
 _pangolin_raw_entrypoints: >-
@@ -44,6 +50,8 @@ _pangolin_traefik_config:
     http:
       endpoint: http://pangolin:3001/api/v1/traefik-config
       pollInterval: 5s
+      headers:
+        Authorization: "Bearer {{ _pangolin_traefik_config_token }}"
     file:
       filename: /etc/traefik/dynamic_config.yml
   experimental:
@@ -78,7 +86,7 @@ _pangolin_traefik_config:
       }
     } | combine(_pangolin_raw_entrypoints) }}
   serversTransport:
-    insecureSkipVerify: "{{ pangolin_traefik_insecure_skip_verify }}"
+    insecureSkipVerify: "{{ pangolin_traefik_insecure_skip_verify | bool }}"
   ping:
     entryPoint: web
 

@@ -35,8 +35,12 @@ roles:
 
 collections:
   - name: community.docker
+    version: ">=3.8.0"
   - name: community.general
+    version: ">=7.0.0"
 ```
+
+CI tests the role with community.docker 5.4.2 and community.general 14.1.0.
 
 ```sh
 ansible-galaxy install -r requirements.yml
@@ -86,7 +90,7 @@ The ones you are most likely to change. Every option, with its default, is in
 | `pangolin_acme_email`                   | required                      | Where Let's Encrypt sends expiry notices.                 |
 | `pangolin_dir`                          | `/srv/pangolin`               | Where the stack lives on the server.                      |
 | `pangolin_image` and friends            | current releases              | The pinned images. Change one to upgrade or roll back.    |
-| `pangolin_domains`                      | one, `domain1`                | Extra base domains. Never rename a key that is in use.    |
+| `pangolin_domains`                      | one, `domain1`                | Every base domain. See the recipe before changing it.     |
 | `pangolin_flags`                        | invite-only sign-up           | Pangolin's `flags` section.                               |
 | `pangolin_raw_tcp_ports` / `_udp_ports` | `[]`                          | Ports for raw TCP and UDP resources.                      |
 | `pangolin_bind_address`                 | every address                 | Publish the ports on one address only.                    |
@@ -120,6 +124,17 @@ pangolin_domains:
     prefer_wildcard_cert: true
 ```
 
+**More than one base domain.** The dictionary replaces the default, so list `domain1` too. Pangolin deletes a domain
+whose key disappears from its config, and its resources lose their domain, so never rename or drop a key in use:
+
+```yaml
+pangolin_domains:
+  domain1:
+    base_domain: example.com
+  domain2:
+    base_domain: example.org
+```
+
 **Email.** Anything Pangolin's `config.yml` accepts goes in the overrides:
 
 ```yaml
@@ -143,30 +158,67 @@ pangolin_traefik_insecure_skip_verify: true
 
 Change the image pins and run the playbook. Rolling back is putting the previous pins back.
 
-A Pangolin upgrade migrates its database, which a rollback does not undo. Back up the `pangolin_pangolin` volume
-before you upgrade Pangolin itself:
+A Pangolin upgrade migrates its database, which a rollback does not undo. Back up the database before you upgrade
+Pangolin itself. Stop Pangolin first, so the copy is consistent (as root, with the default project name):
 
 ```sh
+cd /srv/pangolin
+docker compose stop pangolin
 docker run --rm -v pangolin_pangolin:/data -v "$PWD":/backup alpine \
   tar czf /backup/pangolin-db-$(date +%F).tar.gz -C /data .
+docker compose start pangolin
+```
+
+To restore, stop Pangolin, empty the volume and unpack the backup into it:
+
+```sh
+docker compose stop pangolin
+docker run --rm -v pangolin_pangolin:/data -v "$PWD":/backup alpine \
+  sh -c 'rm -rf /data/* && tar xzf /backup/pangolin-db-YYYY-MM-DD.tar.gz -C /data'
+docker compose start pangolin
 ```
 
 ## Moving an existing install to the role
 
-If you installed Pangolin by hand in `/srv/pangolin` with the project name `pangolin`, the role reuses your volumes
-(the database, certificates and Gerbil's key), so nothing is lost:
+The role keeps its state in three named volumes of the project `pangolin_project_name`:
 
-1. Back up the database volume as above, and copy `config/config.yml` somewhere safe.
-2. Copy `server.secret` from it into Vault, and your domains and flags into the variables.
-3. Run the playbook. It replaces `compose.yml` and the Traefik files, and writes the configuration to
-   `secrets/pangolin-config.yml`.
-4. Delete the old `config/config.yml`: it holds the secret in a world-readable file.
+| Volume        | Mounted at                         | Holds                     |
+| ------------- | ---------------------------------- | ------------------------- |
+| `pangolin`    | `/app/config/db` in Pangolin       | the database              |
+| `letsencrypt` | `/letsencrypt` in Traefik          | the certificates          |
+| `gerbil`      | `/var/config` in Gerbil            | Gerbil's WireGuard key    |
+
+**If your install already uses these volumes at these paths**, with the same project name, the role picks them up:
+
+1. Back up as above, and copy `config/config.yml` somewhere safe.
+2. Put `server.secret` from it into Vault, and your domains and flags into the variables. Keep every domain key.
+3. If containers of local sites join your current network, set `pangolin_network_name` to its name.
+4. Run the playbook. It replaces `compose.yml` and the Traefik files. With `pangolin_remove_orphans: true` it removes
+   any other container of the project, such as a Newt or CrowdSec you added by hand.
+5. Delete the old `config/config.yml`: it holds the secret in a world-readable file.
+
+**If your install keeps its state in bind mounts under `./config`**, as Pangolin's installer does, stop it and copy
+the state into the volumes before the first run:
+
+```sh
+cd /srv/pangolin
+docker compose down
+for v in pangolin letsencrypt gerbil; do docker volume create "pangolin_$v"; done
+docker run --rm -v "$PWD/config":/old:ro -v pangolin_pangolin:/db -v pangolin_letsencrypt:/le \
+  -v pangolin_gerbil:/gerbil alpine sh -c 'cp -a /old/db/. /db/ && cp -a /old/letsencrypt/. /le/ && cp -a /old/key /gerbil/'
+```
+
+Then follow the steps above. Check that the dashboard asks you to sign in, not for a setup token: a setup token means
+Pangolin found no database.
 
 ## Design choices
 
 - **Traefik shares Gerbil's network namespace**, as upstream does, so Gerbil publishes every port.
 - **Gerbil keeps only `NET_ADMIN`.** The role loads the `wireguard` kernel module on the host, so the container needs no
   `SYS_MODULE`. Set `pangolin_load_wireguard_module: false` if you manage that yourself.
+- **Traefik reads its routes with a token.** Without `traefik.config_token`, Pangolin serves that config, with every
+  backend and header value, to anything that reaches its internal port. The role derives the token from the server
+  secret, or takes `pangolin_traefik_config_token`.
 - **Traefik's dashboard API is off.** Upstream's `api.insecure` exposed it to every container on the network.
 - **Health is checked by outcome:** Gerbil is healthy only once its WireGuard interface exists, and CI requests the
   dashboard through Traefik and Badger, which proves the plugin loaded.
