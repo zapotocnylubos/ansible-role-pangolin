@@ -45,6 +45,27 @@
           - verify_gerbil_log.stdout is not search('ERROR')
         fail_msg: "{{ verify_gerbil_log.stdout }}"
 
+    - name: List the UDP ports Gerbil listens on
+      ansible.builtin.command: docker compose --project-directory {{ pangolin_dir }} exec gerbil netstat -uln
+      register: verify_gerbil_udp
+      changed_when: false
+
+    - name: List the ports Gerbil publishes
+      ansible.builtin.command: docker compose --project-directory {{ pangolin_dir }} port --protocol udp gerbil {{ item }}
+      loop:
+        - 51830
+        - 21830
+      register: verify_gerbil_published
+      changed_when: false
+
+    - name: Gerbil listens on the tunnel ports it publishes
+      ansible.builtin.assert:
+        that:
+          - verify_gerbil_udp.stdout is search(':51830\s')
+          - verify_gerbil_udp.stdout is search(':21830\s')
+          - verify_gerbil_published.results | map(attribute='stdout') | select('search', ':(51830|21830)$') | list | length == 2
+        fail_msg: "{{ verify_gerbil_udp.stdout }}"
+
     - name: Request the dashboard over HTTP
       ansible.builtin.command: >-
         curl -s -o /dev/null -w '%{http_code}'
