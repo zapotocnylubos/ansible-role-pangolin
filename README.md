@@ -31,7 +31,7 @@ Add the role and the collections it uses to your `requirements.yml`:
 roles:
   - name: zapotocnylubos.pangolin
     src: git+https://github.com/zapotocnylubos/ansible-role-pangolin.git
-    version: v1.0.1
+    version: v1.0.2
 
 collections:
   - name: community.docker

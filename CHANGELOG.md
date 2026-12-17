@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.2 (2026-12-17)
+
+- Build: Renovate proposes every pinned version (images, Badger, collections, tools) as a pull request that CI tests.
+- Build: CI and releases run on Ubuntu 24.04, the platform the role lists, with Python 3.13 from uv.
+- Docs: the README no longer repeats versions that go stale.
+
 ## 1.0.1 (2026-12-17)
 
 - Security: Traefik reads its routes from Pangolin with a bearer token, so the config with every backend and header
