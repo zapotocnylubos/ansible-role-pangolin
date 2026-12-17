@@ -66,6 +66,30 @@
           - verify_gerbil_published.results | map(attribute='stdout') | select('search', ':(51830|21830)$') | list | length == 2
         fail_msg: "{{ verify_gerbil_udp.stdout }}"
 
+    - name: Request Traefik's config from Pangolin without the token
+      ansible.builtin.command: >-
+        docker compose --project-directory {{ pangolin_dir }} exec pangolin
+        curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3001/api/v1/traefik-config
+      register: verify_config_endpoint
+      changed_when: false
+
+    - name: Pangolin refuses Traefik's config without the token
+      ansible.builtin.assert:
+        that:
+          - verify_config_endpoint.stdout in ['401', '403']
+        fail_msg: "HTTP {{ verify_config_endpoint.stdout }}"
+
+    - name: Read a Traefik variable holding a dollar sign
+      ansible.builtin.command: docker compose --project-directory {{ pangolin_dir }} exec traefik printenv MOLECULE_DOLLAR
+      register: verify_dollar
+      changed_when: false
+
+    - name: Compose passed the dollar sign through
+      ansible.builtin.assert:
+        that:
+          - verify_dollar.stdout == 'user:$apr1$abc'
+        fail_msg: "{{ verify_dollar.stdout }}"
+
     - name: Request the dashboard over HTTP
       ansible.builtin.command: >-
         curl -s -o /dev/null -w '%{http_code}'

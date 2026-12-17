@@ -1,16 +1,19 @@
 ---
-# Required: the domain your resources live under, and the dashboard's host name.
-pangolin_base_domain: ""
+# Required, with no default: pangolin_base_domain, pangolin_server_secret (in Vault,
+# at least 8 characters) and pangolin_acme_email.
 pangolin_dashboard_domain: "pangolin.{{ pangolin_base_domain }}"
 
-# Required: keep both in Ansible Vault.
-pangolin_server_secret: ""
-pangolin_acme_email: ""
+# The token Traefik reads its routes from Pangolin with. Empty derives one from the server secret.
+pangolin_traefik_config_token: ""
 
 # Where the stack lives on the host, and its Compose project name.
-# The project name also names the Docker volumes and the network.
+# The project name also names the Docker volumes; changing it on a running host starts a second stack.
 pangolin_dir: /srv/pangolin
 pangolin_project_name: pangolin
+# The Docker network, which containers of local sites join.
+pangolin_network_name: "{{ pangolin_project_name }}"
+# Remove containers of the project that the compose file no longer lists.
+pangolin_remove_orphans: true
 
 # Images, pinned exactly. Upgrading is changing a pin; rolling back is the previous one.
 # Traefik stays on the minor line Pangolin's own installer ships.

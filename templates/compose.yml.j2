@@ -25,9 +25,10 @@ services:
 {% endfor %}
 {% endif %}
 {% if pangolin_traefik_environment %}
+    # A $ is written as $$, which Compose would otherwise substitute.
     environment:
 {% for key, value in pangolin_traefik_environment.items() %}
-      {{ key }}: {{ value | string | to_json }}
+      {{ key }}: {{ value | string | replace('$', '$$') | to_json }}
 {% endfor %}
 {% endif %}
     healthcheck:
@@ -62,7 +63,7 @@ services:
       - --generateAndSaveKeyTo=/var/config/key
       - --remoteConfig=http://pangolin:3001/api/v1/
 {% for arg in pangolin_gerbil_extra_args %}
-      - {{ arg | to_json }}
+      - {{ arg | replace('$', '$$') | to_json }}
 {% endfor %}
     # WireGuard needs NET_ADMIN, which is outside the usual set.
     cap_add:
@@ -144,7 +145,7 @@ volumes:
 
 networks:
   default:
-    name: {{ pangolin_project_name }}
+    name: {{ pangolin_network_name }}
 
 secrets:
 {% for name in pangolin_traefik_secrets %}
