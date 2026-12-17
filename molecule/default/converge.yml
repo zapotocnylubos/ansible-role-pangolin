@@ -1,0 +1,16 @@
+---
+- name: Converge
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    pangolin_base_domain: example.test
+    pangolin_server_secret: molecule-secret-not-for-production-0123456789
+    pangolin_acme_email: admin@example.test
+    pangolin_acme_ca_server: https://acme-staging-v02.api.letsencrypt.org/directory
+    pangolin_raw_tcp_ports:
+      - 1602
+  tasks:
+    - name: Apply the role
+      ansible.builtin.include_role:
+        name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"

@@ -1,0 +1,155 @@
+# {{ ansible_managed }}
+name: {{ pangolin_project_name }}
+
+services:
+  traefik:
+    image: {{ pangolin_traefik_image }}
+    restart: unless-stopped
+    cap_add:
+      - NET_BIND_SERVICE
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # Traefik listens inside Gerbil's network namespace, so Gerbil publishes its ports.
+    network_mode: service:gerbil
+    volumes:
+      - ./config/traefik:/etc/traefik:ro
+      - letsencrypt:/letsencrypt
+      # Without its own volume Traefik cannot write the Badger plugin and serves every route without it.
+      - traefik-plugins:/plugins-storage
+{% if pangolin_traefik_secrets %}
+    secrets:
+{% for name in pangolin_traefik_secrets %}
+      - {{ name }}
+{% endfor %}
+{% endif %}
+{% if pangolin_traefik_environment %}
+    environment:
+{% for key, value in pangolin_traefik_environment.items() %}
+      {{ key }}: {{ value | string | to_json }}
+{% endfor %}
+{% endif %}
+    healthcheck:
+      test:
+        - CMD
+        - traefik
+        - healthcheck
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    depends_on:
+      gerbil:
+        condition: service_healthy
+      pangolin:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: {{ pangolin_traefik_memory_limit }}
+    logging:
+      driver: json-file
+      options:
+        max-size: {{ pangolin_log_max_size }}
+        max-file: "{{ pangolin_log_max_file }}"
+
+  gerbil:
+    image: {{ pangolin_gerbil_image }}
+    restart: unless-stopped
+    command:
+      - --reachableAt=http://gerbil:3004
+      - --generateAndSaveKeyTo=/var/config/key
+      - --remoteConfig=http://pangolin:3001/api/v1/
+{% for arg in pangolin_gerbil_extra_args %}
+      - {{ arg | to_json }}
+{% endfor %}
+    # WireGuard needs NET_ADMIN, which is outside the usual set.
+    cap_add:
+      - NET_ADMIN
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # Gerbil is the stack's front door: these ports are Traefik's and the WireGuard tunnels'.
+    ports:
+{% for port in _pangolin_published_ports %}
+      - "{{ (pangolin_bind_address ~ ':') if pangolin_bind_address else '' }}{{ port }}"
+{% endfor %}
+    volumes:
+      - gerbil:/var/config
+    healthcheck:
+      # wg0 exists only once Gerbil has fetched its configuration from Pangolin.
+      test:
+        - CMD-SHELL
+        - ip link show wg0 > /dev/null
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    depends_on:
+      pangolin:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: {{ pangolin_gerbil_memory_limit }}
+    logging:
+      driver: json-file
+      options:
+        max-size: {{ pangolin_log_max_size }}
+        max-file: "{{ pangolin_log_max_file }}"
+
+  pangolin:
+    image: {{ pangolin_image }}
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - pangolin:/app/config/db
+      - letsencrypt:/app/config/letsencrypt:ro
+    # config.yml holds the server secret, so it is mounted as a secret, not a bind mount.
+    secrets:
+      - source: pangolin-config
+        target: /app/config/config.yml
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -f
+        - http://127.0.0.1:3001/api/v1/
+      interval: 10s
+      timeout: 10s
+      retries: 15
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: {{ pangolin_memory_limit }}
+        reservations:
+          memory: {{ pangolin_memory_reservation }}
+    logging:
+      driver: json-file
+      options:
+        max-size: {{ pangolin_log_max_size }}
+        max-file: "{{ pangolin_log_max_file }}"
+
+volumes:
+  letsencrypt:
+  traefik-plugins:
+  gerbil:
+  pangolin:
+
+networks:
+  default:
+    name: {{ pangolin_project_name }}
+
+secrets:
+{% for name in pangolin_traefik_secrets %}
+  {{ name }}:
+    file: ./secrets/{{ name }}
+{% endfor %}
+  pangolin-config:
+    file: ./secrets/pangolin-config.yml

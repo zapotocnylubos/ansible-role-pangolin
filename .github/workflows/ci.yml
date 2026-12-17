@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the tools
+        run: bin/setup
+      - name: Run yamllint
+        run: .venv/bin/yamllint .
+      - name: Run ansible-lint
+        run: .venv/bin/ansible-lint
+
+  molecule:
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the tools
+        run: bin/setup
+      - name: Run Molecule
+        run: .venv/bin/molecule test
+      - name: Show the stack's logs
+        if: failure()
+        run: sudo docker compose --project-directory /srv/pangolin logs --no-color

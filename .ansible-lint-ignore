@@ -1,0 +1,2 @@
+# The test reaches the stack by host name on 127.0.0.1 with curl --resolve, which the uri module cannot do.
+molecule/default/verify.yml command-instead-of-module

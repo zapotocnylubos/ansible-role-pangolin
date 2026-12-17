@@ -1,0 +1,75 @@
+---
+- name: Load the wireguard kernel module, now and at boot
+  when: pangolin_load_wireguard_module
+  community.general.modprobe:
+    name: wireguard
+    state: present
+    persistent: present
+
+- name: Create the stack's directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - path: "{{ pangolin_dir }}"
+      mode: "0750"
+    - path: "{{ pangolin_dir }}/config/traefik"
+      mode: "0755"
+    - path: "{{ pangolin_dir }}/secrets"
+      mode: "0700"
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Write Pangolin's configuration
+  ansible.builtin.template:
+    src: config.yml.j2
+    dest: "{{ pangolin_dir }}/secrets/pangolin-config.yml"
+    owner: root
+    group: root
+    mode: "0600"
+  diff: false
+  notify: Restart pangolin
+
+- name: Write Traefik's secrets
+  ansible.builtin.copy:
+    content: "{{ item.value }}"
+    dest: "{{ pangolin_dir }}/secrets/{{ item.key }}"
+    owner: root
+    group: root
+    mode: "0600"
+  loop: "{{ pangolin_traefik_secrets | dict2items }}"
+  no_log: true
+  notify: Restart traefik
+
+- name: Write Traefik's configuration
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ pangolin_dir }}/config/traefik/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - traefik.yml
+    - dynamic_config.yml
+  notify: Restart traefik
+
+- name: Write the compose file
+  ansible.builtin.template:
+    src: compose.yml.j2
+    dest: "{{ pangolin_dir }}/compose.yml"
+    owner: root
+    group: root
+    mode: "0640"
+    validate: docker compose --project-directory {{ pangolin_dir }} -f %s config --quiet --no-interpolate
+
+- name: Run the stack and wait until every service is healthy
+  community.docker.docker_compose_v2:
+    project_src: "{{ pangolin_dir }}"
+    state: present
+    pull: missing
+    remove_orphans: true
+    wait: true
+    wait_timeout: "{{ pangolin_wait_timeout }}"

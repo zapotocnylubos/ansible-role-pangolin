@@ -1,0 +1,74 @@
+---
+- name: Verify
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    pangolin_dir: /srv/pangolin
+    dashboard: pangolin.example.test
+  tasks:
+    - name: List the stack's containers
+      ansible.builtin.command: docker compose --project-directory {{ pangolin_dir }} ps --all --format json
+      register: verify_ps
+      changed_when: false
+
+    - name: Every service is running and healthy
+      vars:
+        containers: "{{ verify_ps.stdout_lines | map('from_json') | list }}"
+      ansible.builtin.assert:
+        that:
+          - containers | length == 3
+          - containers | selectattr('Health', 'equalto', 'healthy') | list | length == 3
+        fail_msg: "{{ containers | items2dict(key_name='Service', value_name='Status') }}"
+
+    - name: Read Traefik's log
+      ansible.builtin.command: docker compose --project-directory {{ pangolin_dir }} logs traefik
+      register: verify_traefik_log
+      changed_when: false
+
+    - name: Traefik loaded the Badger plugin
+      ansible.builtin.assert:
+        that:
+          - "'Plugins are disabled' not in verify_traefik_log.stdout"
+
+    # curl, not uri: only curl can send a host name to 127.0.0.1 with --resolve and keep TLS SNI right.
+    - name: Request the dashboard over HTTP
+      ansible.builtin.command: >-
+        curl -s -o /dev/null -w '%{http_code}'
+        --resolve {{ dashboard }}:80:127.0.0.1 http://{{ dashboard }}/
+      register: verify_http
+      changed_when: false
+
+    - name: HTTP redirects to HTTPS
+      ansible.builtin.assert:
+        that:
+          - verify_http.stdout in ['301', '302', '307', '308']
+
+    # Every dashboard route uses the Badger middleware, so an answer proves the plugin, the routers and Pangolin.
+    - name: Request the dashboard and the API over HTTPS
+      ansible.builtin.command: >-
+        curl -sk -o /dev/null -w '%{http_code}'
+        --resolve {{ dashboard }}:443:127.0.0.1 https://{{ dashboard }}{{ item }}
+      loop:
+        - /
+        - /api/v1/
+      register: verify_https
+      changed_when: false
+
+    - name: The dashboard and the API answer
+      ansible.builtin.assert:
+        that:
+          - verify_https.results[0].stdout in ['200', '302', '307']
+          - verify_https.results[1].stdout == '200'
+        fail_msg: "{{ verify_https.results | map(attribute='stdout') | list }}"
+
+    - name: Read the secrets' modes
+      ansible.builtin.stat:
+        path: "{{ pangolin_dir }}/secrets/pangolin-config.yml"
+      register: verify_secret
+
+    - name: Pangolin's configuration is readable by root only
+      ansible.builtin.assert:
+        that:
+          - verify_secret.stat.mode == '0600'
+          - verify_secret.stat.pw_name == 'root'

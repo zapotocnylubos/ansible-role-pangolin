@@ -1,0 +1,88 @@
+---
+_pangolin_dashboard_url: "https://{{ pangolin_dashboard_domain }}"
+
+_pangolin_config:
+  gerbil:
+    start_port: "{{ pangolin_wireguard_port }}"
+    base_endpoint: "{{ pangolin_dashboard_domain }}"
+  app:
+    dashboard_url: "{{ _pangolin_dashboard_url }}"
+    log_level: "{{ pangolin_log_level }}"
+    telemetry:
+      anonymous_usage: "{{ pangolin_telemetry }}"
+  domains: "{{ pangolin_domains }}"
+  server:
+    secret: "{{ pangolin_server_secret }}"
+    cors:
+      origins:
+        - "{{ _pangolin_dashboard_url }}"
+      methods:
+        - GET
+        - POST
+        - PUT
+        - DELETE
+        - PATCH
+      allowed_headers:
+        - X-CSRF-Token
+        - Content-Type
+      credentials: false
+  flags: "{{ pangolin_flags }}"
+
+_pangolin_raw_entrypoints: >-
+  {%- set eps = {} -%}
+  {%- for port in pangolin_raw_tcp_ports -%}
+  {%- set _ = eps.update({'tcp-' ~ port: {'address': ':' ~ port ~ '/tcp'}}) -%}
+  {%- endfor -%}
+  {%- for port in pangolin_raw_udp_ports -%}
+  {%- set _ = eps.update({'udp-' ~ port: {'address': ':' ~ port ~ '/udp'}}) -%}
+  {%- endfor -%}
+  {{ eps }}
+
+_pangolin_traefik_config:
+  providers:
+    http:
+      endpoint: http://pangolin:3001/api/v1/traefik-config
+      pollInterval: 5s
+    file:
+      filename: /etc/traefik/dynamic_config.yml
+  experimental:
+    plugins:
+      badger:
+        moduleName: github.com/fosrl/badger
+        version: "{{ pangolin_badger_version }}"
+  log:
+    level: "{{ pangolin_traefik_log_level }}"
+  certificatesResolvers:
+    letsencrypt:
+      acme: >-
+        {{ {
+          'email': pangolin_acme_email,
+          'storage': '/letsencrypt/acme.json',
+          'caServer': pangolin_acme_ca_server
+        } | combine(
+          {'dnsChallenge': {'provider': pangolin_acme_dns_provider}}
+          if pangolin_acme_dns_provider else
+          {'httpChallenge': {'entryPoint': 'web'}}
+        ) }}
+  entryPoints: >-
+    {{ {
+      'web': {'address': ':80'},
+      'websecure': {
+        'address': ':443',
+        'transport': {'respondingTimeouts': {'readTimeout': pangolin_traefik_read_timeout}},
+        'http': {
+          'tls': {'certResolver': 'letsencrypt'},
+          'encodedCharacters': {'allowEncodedSlash': true, 'allowEncodedQuestionMark': true}
+        }
+      }
+    } | combine(_pangolin_raw_entrypoints) }}
+  serversTransport:
+    insecureSkipVerify: "{{ pangolin_traefik_insecure_skip_verify }}"
+  ping:
+    entryPoint: web
+
+_pangolin_published_ports: >-
+  {{ [pangolin_http_port ~ ':80', pangolin_https_port ~ ':443',
+      pangolin_wireguard_port ~ ':51820/udp', pangolin_clients_port ~ ':21820/udp']
+     + pangolin_raw_tcp_ports | map('regex_replace', '^(.*)$', '\1:\1/tcp') | list
+     + pangolin_raw_udp_ports | map('regex_replace', '^(.*)$', '\1:\1/udp') | list }}

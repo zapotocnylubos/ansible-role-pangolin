@@ -1,0 +1,7 @@
+#!/bin/sh
+# Prepares a checkout to lint and test the role: the pinned tools in .venv and the pinned collections.
+set -eu
+cd "$(dirname "$0")/.."
+python3 -m venv .venv
+.venv/bin/pip install --quiet --requirement requirements-dev.txt
+.venv/bin/ansible-galaxy collection install --upgrade -r requirements.yml
