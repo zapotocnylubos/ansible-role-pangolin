@@ -19,7 +19,7 @@
         that:
           - containers | length == 3
           - containers | selectattr('Health', 'equalto', 'healthy') | list | length == 3
-        fail_msg: "{{ containers | items2dict(key_name='Service', value_name='Status') }}"
+        fail_msg: "{{ containers | items2dict(key_name='Service', value_name='Status') | to_json }}"
 
     - name: Read Traefik's log
       ansible.builtin.command: docker compose --project-directory {{ pangolin_dir }} logs traefik
@@ -60,7 +60,7 @@
         that:
           - verify_https.results[0].stdout in ['200', '302', '307']
           - verify_https.results[1].stdout == '200'
-        fail_msg: "{{ verify_https.results | map(attribute='stdout') | list }}"
+        fail_msg: "{{ verify_https.results | map(attribute='stdout') | join(', ') }}"
 
     - name: Read the secrets' modes
       ansible.builtin.stat:

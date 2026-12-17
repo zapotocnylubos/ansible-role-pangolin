@@ -3,14 +3,14 @@ ansible-compat==26.11.1
     # via
     #   ansible-lint
     #   molecule
-ansible-core==2.21.4
+ansible-core==2.22.1
     # via
-    #   -r /home/zapotocnylubos/Documents/work/zapotocnylubos/ansible-role-pangolin/requirements-dev.in
+    #   -r requirements-dev.in
     #   ansible-compat
     #   ansible-lint
     #   molecule
 ansible-lint==26.11.1
-    # via -r /home/zapotocnylubos/Documents/work/zapotocnylubos/ansible-role-pangolin/requirements-dev.in
+    # via -r requirements-dev.in
 attrs==26.1.0
     # via
     #   jsonschema
@@ -55,7 +55,7 @@ markupsafe==3.0.4
 mdurl==0.1.2
     # via markdown-it-py
 molecule==26.12.0
-    # via -r /home/zapotocnylubos/Documents/work/zapotocnylubos/ansible-role-pangolin/requirements-dev.in
+    # via -r requirements-dev.in
 mypy-extensions==1.2.0
     # via black
 packaging==26.4
@@ -114,5 +114,5 @@ wcmatch==13.0.1
     #   molecule
 yamllint==1.38.0
     # via
-    #   -r /home/zapotocnylubos/Documents/work/zapotocnylubos/ansible-role-pangolin/requirements-dev.in
+    #   -r requirements-dev.in
     #   ansible-lint

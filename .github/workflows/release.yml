@@ -23,11 +23,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Import the role into Ansible Galaxy
         env:
           GALAXY_API_KEY: ${{ secrets.GALAXY_API_KEY }}
         if: env.GALAXY_API_KEY != ''
         run: |
-          pipx install ansible-core==2.21.4
-          ansible-galaxy role import --api-key "$GALAXY_API_KEY" --branch "$GITHUB_REF_NAME" \
+          bin/setup
+          .venv/bin/ansible-galaxy role import --api-key "$GALAXY_API_KEY" --branch "$GITHUB_REF_NAME" \
             "${GITHUB_REPOSITORY_OWNER}" "${GITHUB_REPOSITORY#*/}"
