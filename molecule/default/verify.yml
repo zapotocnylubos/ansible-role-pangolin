@@ -32,6 +32,19 @@
           - "'Plugins are disabled' not in verify_traefik_log.stdout"
 
     # curl, not uri: only curl can send a host name to 127.0.0.1 with --resolve and keep TLS SNI right.
+    - name: Read Gerbil's log
+      ansible.builtin.command: docker compose --project-directory {{ pangolin_dir }} logs gerbil
+      register: verify_gerbil_log
+      changed_when: false
+
+    # Gerbil runs with NET_ADMIN only, so a missing capability shows here first.
+    - name: Gerbil needed no capability it lacks
+      ansible.builtin.assert:
+        that:
+          - verify_gerbil_log.stdout is not search('(?i)operation not permitted|permission denied')
+          - verify_gerbil_log.stdout is not search('ERROR')
+        fail_msg: "{{ verify_gerbil_log.stdout }}"
+
     - name: Request the dashboard over HTTP
       ansible.builtin.command: >-
         curl -s -o /dev/null -w '%{http_code}'
