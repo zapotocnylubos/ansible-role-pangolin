@@ -1,0 +1,71 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    ":semanticCommits",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "labels": [
+    "dependencies"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Pangolin's, Gerbil's and Traefik's images, pinned in defaults/main.yml",
+      "managerFilePatterns": [
+        "/^defaults/main\\.yml$/"
+      ],
+      "matchStrings": [
+        "pangolin_[a-z_]*image: (?<depName>[a-z0-9./-]+):(?<currentValue>[A-Za-z0-9._-]+)"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "The Badger Traefik plugin",
+      "managerFilePatterns": [
+        "/^defaults/main\\.yml$/"
+      ],
+      "matchStrings": [
+        "pangolin_badger_version: (?<currentValue>v[0-9.]+)"
+      ],
+      "depNameTemplate": "fosrl/badger",
+      "datasourceTemplate": "github-releases"
+    },
+    {
+      "customType": "regex",
+      "description": "The release the README tells people to install",
+      "managerFilePatterns": [
+        "/^README\\.md$/"
+      ],
+      "matchStrings": [
+        "src: git\\+https://github\\.com/zapotocnylubos/ansible-role-pangolin\\.git\\n\\s+version: (?<currentValue>v[0-9.]+)"
+      ],
+      "depNameTemplate": "zapotocnylubos/ansible-role-pangolin",
+      "datasourceTemplate": "github-tags"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Pangolin, Gerbil and Badger are one project; test their updates together",
+      "matchPackageNames": [
+        "fosrl/pangolin",
+        "fosrl/gerbil",
+        "fosrl/badger"
+      ],
+      "groupName": "Pangolin"
+    },
+    {
+      "description": "The tools only lint and test; batch their updates weekly",
+      "matchManagers": [
+        "pip_requirements",
+        "pip-compile",
+        "github-actions"
+      ],
+      "groupName": "tooling",
+      "schedule": [
+        "before 6am on monday"
+      ]
+    }
+  ]
+}

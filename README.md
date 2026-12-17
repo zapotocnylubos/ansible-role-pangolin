@@ -31,7 +31,7 @@ Add the role and the collections it uses to your `requirements.yml`:
 roles:
   - name: zapotocnylubos.pangolin
     src: git+https://github.com/zapotocnylubos/ansible-role-pangolin.git
-    version: v1.0.0
+    version: v1.0.1
 
 collections:
   - name: community.docker
@@ -40,7 +40,7 @@ collections:
     version: ">=7.0.0"
 ```
 
-CI tests the role with community.docker 5.4.2 and community.general 14.1.0.
+CI tests the role with the collection versions in this repository's [`requirements.yml`](requirements.yml).
 
 ```sh
 ansible-galaxy install -r requirements.yml
@@ -156,7 +156,10 @@ pangolin_traefik_insecure_skip_verify: true
 
 ## Upgrading and rolling back
 
-Change the image pins and run the playbook. Rolling back is putting the previous pins back.
+Every version is pinned in [`defaults/main.yml`](defaults/main.yml). [Renovate](https://docs.renovatebot.com/)
+(`renovate.json`) proposes each update as a pull request, and CI tests it before you merge; install the Renovate
+GitHub app on the repository to turn it on. To upgrade a deployment, change the pins (or update the role) and run the
+playbook. Rolling back is putting the previous pins back.
 
 A Pangolin upgrade migrates its database, which a rollback does not undo. Back up the database before you upgrade
 Pangolin itself. Stop Pangolin first, so the copy is consistent (as root, with the default project name):

@@ -90,7 +90,8 @@
           - verify_dollar.stdout == 'user:$apr1$abc'
         fail_msg: "{{ verify_dollar.stdout }}"
 
-    - name: Request the dashboard over HTTP
+    # curl, since it reaches the stack by host name on 127.0.0.1 with --resolve, which the uri module cannot do.
+    - name: Request the dashboard over HTTP  # noqa: command-instead-of-module
       ansible.builtin.command: >-
         curl -s -o /dev/null -w '%{http_code}'
         --resolve {{ dashboard }}:80:127.0.0.1 http://{{ dashboard }}/
@@ -103,7 +104,7 @@
           - verify_http.stdout in ['301', '302', '307', '308']
 
     # Every dashboard route uses the Badger middleware, so an answer proves the plugin, the routers and Pangolin.
-    - name: Request the dashboard and the API over HTTPS
+    - name: Request the dashboard and the API over HTTPS  # noqa: command-instead-of-module
       ansible.builtin.command: >-
         curl -sk -o /dev/null -w '%{http_code}'
         --resolve {{ dashboard }}:443:127.0.0.1 https://{{ dashboard }}{{ item }}
