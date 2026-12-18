@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.3 (2026-12-18)
+
+- Docs: the ports to declare on a host firewall that also filters Docker, such as the baseline role's.
+
 ## 1.0.2 (2026-12-17)
 
 - Build: Renovate proposes every pinned version (images, Badger, collections, tools) as a pull request that CI tests.

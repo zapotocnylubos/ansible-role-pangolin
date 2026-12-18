@@ -31,7 +31,7 @@ Add the role and the collections it uses to your `requirements.yml`:
 roles:
   - name: zapotocnylubos.pangolin
     src: git+https://github.com/zapotocnylubos/ansible-role-pangolin.git
-    version: v1.0.2
+    version: v1.0.3
 
 collections:
   - name: community.docker
@@ -109,6 +109,21 @@ pangolin_raw_tcp_ports:
 pangolin_raw_udp_ports:
   - 51821
 ```
+
+**A host firewall.** Docker publishes these ports past an ordinary host firewall. With [`zapotocnylubos.baseline`](https://github.com/zapotocnylubos/ansible-role-baseline), which filters that path
+too, declare them, or they are dropped:
+
+```yaml
+baseline_firewall_open:
+  - port: 80
+  - port: 443
+  - port: 51820
+    proto: udp
+  - port: 21820
+    proto: udp
+```
+
+Add each raw TCP and UDP resource port the same way.
 
 **Wildcard certificates with Cloudflare.** The token is written to a root-only file and handed to Traefik as a secret:
 
