@@ -150,7 +150,7 @@ networks:
 secrets:
 {% for name in pangolin_traefik_secrets %}
   {{ name }}:
-    file: ./secrets/{{ name }}
+    file: /etc/compose-app/{{ pangolin_project_name }}/{{ name }}
 {% endfor %}
   pangolin-config:
-    file: ./secrets/pangolin-config.yml
+    file: /etc/compose-app/{{ pangolin_project_name }}/pangolin-config.yml

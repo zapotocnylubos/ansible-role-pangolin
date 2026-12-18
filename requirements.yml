@@ -4,3 +4,7 @@ collections:
     version: 5.4.2
   - name: community.general
     version: 14.1.0
+roles:
+  - name: zapotocnylubos.compose_app
+    src: git+https://github.com/zapotocnylubos/ansible-role-compose-app.git
+    version: v1.1.0

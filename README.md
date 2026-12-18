@@ -13,6 +13,8 @@ You set three values; the role writes the configuration, starts the stack and wa
 - Let's Encrypt certificates, over HTTP or a DNS challenge.
 - Containers hardened: every capability dropped except the few each one needs, and `no-new-privileges`.
 - The server secret kept out of the Compose file and readable by root only.
+- Deployed by [`zapotocnylubos.compose_app`](https://github.com/zapotocnylubos/ansible-role-compose-app), the same way as every other stack on the host: a dump of Pangolin's database before every change,
+  a wait until every service is healthy, and a check that only Gerbil, the front door, publishes on every address.
 - Raw TCP and UDP resources by listing their ports.
 - Safe to run again: a second run changes nothing.
 
@@ -32,6 +34,9 @@ roles:
   - name: zapotocnylubos.pangolin
     src: git+https://github.com/zapotocnylubos/ansible-role-pangolin.git
     version: v1.0.4
+  - name: zapotocnylubos.compose_app
+    src: git+https://github.com/zapotocnylubos/ansible-role-compose-app.git
+    version: v1.1.0
 
 collections:
   - name: community.docker
@@ -176,23 +181,25 @@ Every version is pinned in [`defaults/main.yml`](defaults/main.yml). [Renovate](
 GitHub app on the repository to turn it on. To upgrade a deployment, change the pins (or update the role) and run the
 playbook. Rolling back is putting the previous pins back.
 
-A Pangolin upgrade migrates its database, which a rollback does not undo. Back up the database before you upgrade
-Pangolin itself. Stop Pangolin first, so the copy is consistent (as root, with the default project name):
+A Pangolin upgrade migrates its database, which a rollback does not undo. So before every change of the running stack
+the role dumps the database volume to `/var/backups/compose-app/pangolin/`, keeping the newest three. To restore one,
+stop Pangolin, empty the volume and unpack the dump into it (as root, with the default project name):
 
 ```sh
 cd /srv/pangolin
 docker compose stop pangolin
-docker run --rm -v pangolin_pangolin:/data -v "$PWD":/backup alpine \
-  tar czf /backup/pangolin-db-$(date +%F).tar.gz -C /data .
+zstd -dc /var/backups/compose-app/pangolin/20261218T120000.000000000Z.zst \
+  | docker run --rm -i -v pangolin_pangolin:/data alpine sh -c 'rm -rf /data/* && tar -x -C /data'
 docker compose start pangolin
 ```
 
-To restore, stop Pangolin, empty the volume and unpack the backup into it:
+The dump is taken while Pangolin runs. For a copy you can rely on before a major upgrade, also take one with Pangolin
+stopped:
 
 ```sh
 docker compose stop pangolin
 docker run --rm -v pangolin_pangolin:/data -v "$PWD":/backup alpine \
-  sh -c 'rm -rf /data/* && tar xzf /backup/pangolin-db-YYYY-MM-DD.tar.gz -C /data'
+  tar czf /backup/pangolin-db-$(date +%F).tar.gz -C /data .
 docker compose start pangolin
 ```
 
@@ -211,8 +218,8 @@ The role keeps its state in three named volumes of the project `pangolin_project
 1. Back up as above, and copy `config/config.yml` somewhere safe.
 2. Put `server.secret` from it into Vault, and your domains and flags into the variables. Keep every domain key.
 3. If containers of local sites join your current network, set `pangolin_network_name` to its name.
-4. Run the playbook. It replaces `compose.yml` and the Traefik files. With `pangolin_remove_orphans: true` it removes
-   any other container of the project, such as a Newt or CrowdSec you added by hand.
+4. Run the playbook. It replaces `compose.yml` and the Traefik files, and removes any other container of the
+   project, such as a Newt or CrowdSec you added by hand.
 5. Delete the old `config/config.yml`: it holds the secret in a world-readable file.
 
 **If your install keeps its state in bind mounts under `./config`**, as Pangolin's installer does, stop it and copy

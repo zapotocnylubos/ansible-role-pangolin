@@ -12,8 +12,6 @@ pangolin_dir: /srv/pangolin
 pangolin_project_name: pangolin
 # The Docker network, which containers of local sites join.
 pangolin_network_name: "{{ pangolin_project_name }}"
-# Remove containers of the project that the compose file no longer lists.
-pangolin_remove_orphans: true
 
 # Images, pinned exactly. Upgrading is changing a pin; rolling back is the previous one.
 # Traefik stays on the minor line Pangolin's own installer ships.
@@ -58,7 +56,7 @@ pangolin_acme_dns_provider: ""
 pangolin_traefik_insecure_skip_verify: false
 # Merged recursively over the generated traefik.yml, e.g. for a DNS challenge.
 pangolin_traefik_config_overrides: {}
-# Files Traefik reads, written to <pangolin_dir>/secrets and mounted at /run/secrets/<name>.
+# Files Traefik reads, written to /etc/compose-app/<pangolin_project_name>/<name> and mounted at /run/secrets/<name>.
 # Point a provider at one with a *_FILE variable in pangolin_traefik_environment.
 pangolin_traefik_secrets: {}
 pangolin_traefik_environment: {}

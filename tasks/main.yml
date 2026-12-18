@@ -28,49 +28,8 @@
       mode: "0750"
     - path: "{{ pangolin_dir }}/config/traefik"
       mode: "0755"
-    - path: "{{ pangolin_dir }}/secrets"
-      mode: "0700"
   loop_control:
     label: "{{ item.path }}"
-
-- name: Write Pangolin's configuration
-  ansible.builtin.template:
-    src: config.yml.j2
-    dest: "{{ pangolin_dir }}/secrets/pangolin-config.yml"
-    owner: root
-    group: root
-    mode: "0600"
-  diff: false
-  notify: Restart pangolin
-
-- name: Write Traefik's secrets
-  ansible.builtin.copy:
-    content: "{{ item.value }}"
-    dest: "{{ pangolin_dir }}/secrets/{{ item.key }}"
-    owner: root
-    group: root
-    mode: "0600"
-  loop: "{{ pangolin_traefik_secrets | dict2items }}"
-  no_log: true
-  notify: Restart traefik
-
-- name: Find the secrets on the host
-  ansible.builtin.find:
-    paths: "{{ pangolin_dir }}/secrets"
-  register: pangolin_secret_files
-
-- name: Remove the secrets no longer configured
-  ansible.builtin.file:
-    path: "{{ item.path }}"
-    state: absent
-  loop: >-
-    {{ pangolin_secret_files.files
-       | rejectattr('path', 'in', (pangolin_traefik_secrets.keys() | list + ['pangolin-config.yml'])
-                                  | map('regex_replace', '^', pangolin_dir ~ '/secrets/') | list)
-       | list }}
-  loop_control:
-    label: "{{ item.path }}"
-  notify: Restart traefik
 
 # traefik.yml holds the config token, so only root reads it.
 - name: Write Traefik's configuration
@@ -88,25 +47,31 @@
   loop_control:
     label: "{{ item.name }}"
   diff: false
-  notify: Restart traefik
+  register: pangolin_traefik_files
 
-- name: Write the compose file
-  ansible.builtin.template:
-    src: compose.yml.j2
-    dest: "{{ pangolin_dir }}/compose.yml"
-    owner: root
-    group: root
-    mode: "0640"
-    validate: docker compose --project-directory {{ pangolin_dir }} -f %s config --quiet
-  register: pangolin_compose_file
+# The compose_app role deploys the stack: Pangolin's configuration and Traefik's secrets as root-only files, a dump of
+# Pangolin's database before every change, the wait until every service is healthy, and the check that only Gerbil,
+# the stack's front door, publishes on every address. Changed Traefik files recreate the stack.
+- name: Deploy the stack
+  ansible.builtin.include_role:
+    name: zapotocnylubos.compose_app
+    tasks_from: deploy
+  vars:
+    compose_app_stack:
+      name: "{{ pangolin_project_name }}"
+      compose: "{{ role_path }}/templates/compose.yml.j2"
+      dir: "{{ pangolin_dir }}"
+      secrets: >-
+        {{ {'pangolin-config.yml': lookup('ansible.builtin.template', 'config.yml.j2')}
+           | combine(pangolin_traefik_secrets) }}
+      dump: docker compose exec -T pangolin tar -C /app/config/db -c .
+      public:
+        - gerbil
+      wait_timeout: "{{ pangolin_wait_timeout }}"
+      recreate: "{{ pangolin_traefik_files is changed }}"
 
-# In check mode on a new host there is no compose file yet to compare against.
-- name: Run the stack and wait until every service is healthy
-  when: not (ansible_check_mode and pangolin_compose_file is changed)
-  community.docker.docker_compose_v2:
-    project_src: "{{ pangolin_dir }}"
-    state: present
-    pull: missing
-    remove_orphans: "{{ pangolin_remove_orphans }}"
-    wait: true
-    wait_timeout: "{{ pangolin_wait_timeout }}"
+# Before 1.1 the secrets were in the stack's directory.
+- name: Remove the secrets' old directory
+  ansible.builtin.file:
+    path: "{{ pangolin_dir }}/secrets"
+    state: absent
