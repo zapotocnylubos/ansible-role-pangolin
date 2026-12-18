@@ -263,7 +263,9 @@ Pangolin found no database.
 
 ## Design choices
 
-- **Traefik shares Gerbil's network namespace**, as upstream does, so Gerbil publishes every port.
+- **Traefik shares Gerbil's network namespace**, as upstream does, so Gerbil publishes every port. Restart the stack with
+  `docker compose up -d --force-recreate`, not `docker compose restart`: that restarts Traefik while Gerbil is still
+  down, and Traefik stays stopped.
 - **Gerbil keeps only `NET_ADMIN`.** The role loads the `wireguard` kernel module on the host, so the container needs no
   `SYS_MODULE`. Set `pangolin_load_wireguard_module: false` if you manage that yourself.
 - **Traefik reads its routes with a token.** Without `traefik.config_token`, Pangolin serves that config, with every
