@@ -99,6 +99,8 @@ The ones you are most likely to change. Every option, with its default, is in
 | `pangolin_flags`                        | invite-only sign-up           | Pangolin's `flags` section.                               |
 | `pangolin_raw_tcp_ports` / `_udp_ports` | `[]`                          | Ports for raw TCP and UDP resources.                      |
 | `pangolin_bind_address`                 | every address                 | Publish the ports on one address only.                    |
+| `pangolin_https_port`                   | `443`                         | The host port for HTTPS; empty publishes none.            |
+| `pangolin_network_ipam`                 | Docker's choice               | The network's address plan, as Compose's `ipam.config`.   |
 | `pangolin_acme_dns_provider`            | HTTP challenge                | A Traefik DNS provider, for wildcard certificates.        |
 | `pangolin_config_overrides`             | `{}`                          | Anything else for `config.yml`, merged in.                |
 | `pangolin_traefik_config_overrides`     | `{}`                          | Anything else for `traefik.yml`, merged in.               |
@@ -166,6 +168,29 @@ pangolin_config_overrides:
     smtp_pass: "{{ vault_smtp_password }}"
     no_reply: pangolin@example.com
 ```
+
+**Sharing 443 with other services**, behind a router that passes TLS through by server name, such as
+[`zapotocnylubos.sni_router`](https://github.com/zapotocnylubos/ansible-role-sni-router). Traefik is reached on the
+stack's network, `pangolin`, as `pangolin-gerbil-1:443` (it shares Gerbil's network namespace), and ends TLS itself as before.
+To keep the client's address, the router sends it by the PROXY protocol from a fixed address of its own, which Traefik
+trusts alone: the containers of local sites share this network and must not be able to claim another address.
+
+```yaml
+pangolin_https_port: ""                  # Gerbil no longer publishes 443; 80 and the WireGuard ports stay
+pangolin_network_ipam:                   # Docker hands out the lower half; the upper is free for fixed addresses
+  - subnet: 172.30.0.0/24
+    ip_range: 172.30.0.0/25
+pangolin_traefik_config_overrides:
+  entryPoints:
+    websecure:
+      proxyProtocol:
+        trustedIPs:
+          - 172.30.0.200/32              # the router's address on this network
+```
+
+and on the router, the route without names (or `names` for your domains), `backend: pangolin-gerbil-1:443` with
+`proxy_protocol: true`, and the network `pangolin` with `ipv4_address: 172.30.0.200`. Set the address plan when the
+network is first created: Docker cannot change it on a network in use, and the role refuses to try.
 
 **Backends with self-signed certificates.** Traefik verifies HTTPS backends by default. To proxy to one that serves a
 self-signed certificate:

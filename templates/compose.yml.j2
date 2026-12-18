@@ -146,6 +146,10 @@ volumes:
 networks:
   default:
     name: {{ pangolin_network_name }}
+{% if pangolin_network_ipam %}
+    ipam:
+      config: {{ pangolin_network_ipam | to_json }}
+{% endif %}
 
 secrets:
 {% for name in pangolin_traefik_secrets %}

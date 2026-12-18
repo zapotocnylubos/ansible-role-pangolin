@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0 (2026-12-18)
+
+- An empty `pangolin_https_port` publishes no HTTPS port, for a front on the stack's network that reaches Traefik
+  there; 80 and the WireGuard ports stay published.
+- `pangolin_network_ipam` sets the network's address plan, for example to leave addresses free for a container with a
+  fixed one. The role refuses to change the plan of a network that exists, before anything stops.
+- README: sharing 443 behind a router that passes TLS through, with Traefik trusting the PROXY protocol from its
+  address alone.
+
 ## 1.1.0 (2026-12-18)
 
 - The stack is deployed by the compose_app role: a dump of Pangolin's database before every change, kept in

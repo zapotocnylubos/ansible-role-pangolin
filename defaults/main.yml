@@ -12,6 +12,11 @@ pangolin_dir: /srv/pangolin
 pangolin_project_name: pangolin
 # The Docker network, which containers of local sites join.
 pangolin_network_name: "{{ pangolin_project_name }}"
+# Its address plan, as Compose's ipam.config, for example to keep addresses free for a container with a fixed one:
+#   - subnet: 172.30.0.0/24
+#     ip_range: 172.30.0.0/25
+# Set when the network is created: the role refuses to change it on a network that exists.
+pangolin_network_ipam: []
 
 # Images, pinned exactly. Upgrading is changing a pin; rolling back is the previous one.
 # Traefik stays on the minor line Pangolin's own installer ships.
@@ -35,7 +40,7 @@ pangolin_flags:
 # Merged recursively over the generated config.yml, e.g. for email.smtp_*.
 pangolin_config_overrides: {}
 
-# Published ports. An empty bind address publishes on every address.
+# Published ports. An empty bind address publishes on every address; an empty port is not published.
 pangolin_bind_address: ""
 pangolin_http_port: 80
 pangolin_https_port: 443

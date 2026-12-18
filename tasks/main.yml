@@ -63,6 +63,36 @@
       pangolin-config.yml, which are Pangolin's own.
     quiet: true
 
+# Compose recreates a network whose address plan changed, which it can do only after stopping every container on it,
+# and fails if anything else is attached: refused here, before anything stops. The plan the role last deployed is kept
+# beside the stack (none before 1.2, or for a network Docker chose the addresses of).
+- name: Look for the network
+  ansible.builtin.command: docker network inspect --format '{{ '{{' }}.Name{{ '}}' }}' {{ pangolin_network_name | quote }}
+  register: pangolin_network_found
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Read the address plan deployed
+  ansible.builtin.slurp:
+    src: "{{ pangolin_dir }}/.network-ipam"
+  register: pangolin_network_ipam_deployed
+  failed_when: false
+
+- name: Refuse to change it
+  vars:
+    deployed: >-
+      {{ (pangolin_network_ipam_deployed.content | b64decode | from_json)
+         if pangolin_network_ipam_deployed.content is defined else [] }}
+  ansible.builtin.assert:
+    that:
+      - pangolin_network_found.rc != 0 or deployed == pangolin_network_ipam
+    fail_msg: >-
+      The network {{ pangolin_network_name }} exists with the address plan {{ deployed | to_json }}, not
+      {{ pangolin_network_ipam | to_json }}. Changing it means removing the network: stop the stack and every container
+      attached to it, remove the network, and apply again.
+    quiet: true
+
 # Resolved here: values handed to another role are evaluated there, where role_path and template lookups would be its.
 - name: Render what the stack is deployed with
   ansible.builtin.set_fact:
@@ -89,6 +119,14 @@
     compose_app_stack: "{{ pangolin_stack }}"
 
 # Before 1.1 the secrets were in the stack's directory.
+- name: Remember the address plan deployed
+  ansible.builtin.copy:
+    content: "{{ pangolin_network_ipam | to_json }}\n"
+    dest: "{{ pangolin_dir }}/.network-ipam"
+    owner: root
+    group: root
+    mode: "0644"
+
 - name: Remove the secrets' old directory
   ansible.builtin.file:
     path: "{{ pangolin_dir }}/secrets"
