@@ -19,7 +19,7 @@ You set three values; the role writes the configuration, starts the stack and wa
 ## Requirements
 
 - Debian or Ubuntu with **Docker Engine and the Compose plugin** already installed
-  (for example with [`geerlingguy.docker`](https://github.com/geerlingguy/ansible-role-docker)).
+  (for example with [`zapotocnylubos.docker`](https://github.com/zapotocnylubos/ansible-role-docker)).
 - A DNS record pointing your dashboard host name (and your resources' names) at the server.
 - Open ports: `80/tcp`, `443/tcp`, `51820/udp`, `21820/udp`.
 
@@ -31,7 +31,7 @@ Add the role and the collections it uses to your `requirements.yml`:
 roles:
   - name: zapotocnylubos.pangolin
     src: git+https://github.com/zapotocnylubos/ansible-role-pangolin.git
-    version: v1.0.3
+    version: v1.0.4
 
 collections:
   - name: community.docker

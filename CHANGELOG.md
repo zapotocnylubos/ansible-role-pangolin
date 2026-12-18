@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.4 (2026-12-18)
+
+- Docs: Docker from the docker role.
+
 ## 1.0.3 (2026-12-18)
 
 - Docs: the ports to declare on a host firewall that also filters Docker, such as the baseline role's.
