@@ -1,11 +1,12 @@
 # Changelog
 
-## 1.1.0 (unreleased)
+## 1.1.0 (2026-12-18)
 
 - The stack is deployed by the compose_app role: a dump of Pangolin's database before every change, kept in
   `/var/backups/compose-app/pangolin/`, the health wait, and a check that only Gerbil publishes on every address.
 - Pangolin's configuration and Traefik's secrets move to `/etc/compose-app/<project>/`; the old `secrets` directory is
-  removed. A changed secret or Traefik file recreates the stack.
+  removed. A changed secret or Traefik file recreates the whole stack, Gerbil too, which drops the WireGuard tunnels
+  for a moment; before, only Traefik restarted.
 - `pangolin_remove_orphans` is gone: containers the compose file no longer lists are always removed.
 
 ## 1.0.4 (2026-12-18)

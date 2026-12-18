@@ -52,6 +52,17 @@
 # The compose_app role deploys the stack: Pangolin's configuration and Traefik's secrets as root-only files, a dump of
 # Pangolin's database before every change, the wait until every service is healthy, and the check that only Gerbil,
 # the stack's front door, publishes on every address. Changed Traefik files recreate the stack.
+# Traefik's secrets sit beside Pangolin's configuration, under file names.
+- name: Check the names of Traefik's secrets
+  ansible.builtin.assert:
+    that:
+      - pangolin_traefik_secrets.keys() | reject('match', '^[A-Za-z0-9_][A-Za-z0-9._-]*$') | list | length == 0
+      - pangolin_traefik_secrets.keys() | intersect(['pangolin-config', 'pangolin-config.yml']) | length == 0
+    fail_msg: >-
+      Each name in pangolin_traefik_secrets is a file name (letters, digits, . _ -), and not pangolin-config or
+      pangolin-config.yml, which are Pangolin's own.
+    quiet: true
+
 # Resolved here: values handed to another role are evaluated there, where role_path and template lookups would be its.
 - name: Render what the stack is deployed with
   ansible.builtin.set_fact:
@@ -62,7 +73,8 @@
       secrets: >-
         {{ {'pangolin-config.yml': lookup('ansible.builtin.template', 'config.yml.j2')}
            | combine(pangolin_traefik_secrets) }}
-      dump: docker compose exec -T pangolin tar -C /app/config/db -c .
+      # docker cp, not exec: it reads a stopped or crash-looping container too, so a broken config can be fixed.
+      dump: docker cp "$(docker compose ps --all --quiet pangolin)":/app/config/db/. -
       public:
         - gerbil
       wait_timeout: "{{ pangolin_wait_timeout }}"

@@ -36,7 +36,7 @@ roles:
     version: v1.0.4
   - name: zapotocnylubos.compose_app
     src: git+https://github.com/zapotocnylubos/ansible-role-compose-app.git
-    version: v1.1.0
+    version: v1.0.0
 
 collections:
   - name: community.docker
@@ -189,7 +189,7 @@ stop Pangolin, empty the volume and unpack the dump into it (as root, with the d
 cd /srv/pangolin
 docker compose stop pangolin
 zstd -dc /var/backups/compose-app/pangolin/20261218T120000.000000000Z.zst \
-  | docker run --rm -i -v pangolin_pangolin:/data alpine sh -c 'rm -rf /data/* && tar -x -C /data'
+  | docker run --rm -i -v pangolin_pangolin:/data alpine sh -c 'find /data -mindepth 1 -delete && tar -x -C /data'
 docker compose start pangolin
 ```
 
