@@ -68,7 +68,7 @@
       public:
         - gerbil
       wait_timeout: "{{ pangolin_wait_timeout }}"
-      recreate: "{{ pangolin_traefik_files is changed }}"
+      recreate: "{{ 'always' if pangolin_traefik_files is changed else 'auto' }}"
 
 # Before 1.1 the secrets were in the stack's directory.
 - name: Remove the secrets' old directory
