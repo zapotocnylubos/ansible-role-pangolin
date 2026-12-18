@@ -138,3 +138,35 @@
           - verify_secret.stat.mode == '0700'
           - verify_secret.stat.pw_name == 'root'
           - verify_secret_read.rc != 0
+
+    # A change of the running stack takes a dump of Pangolin's database first, which the way back restores.
+    - name: Apply the role again with another log level
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: >-
+        ansible-playbook --inventory {{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}/inventory.yml
+        {{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}/converge.yml --extra-vars pangolin_log_level=debug
+      changed_when: true
+
+    - name: Read the newest dump
+      ansible.builtin.shell: >-
+        set -o pipefail;
+        zstd -dc "$(ls -1t /var/backups/compose-app/pangolin/*.zst | head -1)" | tar -t
+      args:
+        executable: /bin/bash
+      register: verify_dump
+      changed_when: false
+
+    - name: List the stack's containers after the change
+      ansible.builtin.command: docker compose --project-directory {{ pangolin_dir }} ps --all --format json
+      register: verify_ps_after
+      changed_when: false
+
+    - name: The dump holds the database, and the stack runs healthy again
+      ansible.builtin.assert:
+        that:
+          - verify_dump.stdout_lines | select('search', 'db\\.sqlite$') | list | length == 1
+          - verify_ps_after.stdout_lines | map('from_json') | selectattr('Service', 'equalto', 'pangolin')
+              | map(attribute='Health') | list == ['healthy']
+        fail_msg: "{{ verify_dump.stdout_lines }}"
+        quiet: true
