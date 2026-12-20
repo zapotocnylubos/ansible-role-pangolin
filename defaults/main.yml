@@ -81,3 +81,49 @@ pangolin_log_max_file: 3
 
 # How long to wait for every service to report healthy.
 pangolin_wait_timeout: 300
+
+# --- Managed from code: the organization, its sites and their resources ----------------------------------------------
+# Pangolin's integration API, published on the host's loopback only: the role manages through it.
+pangolin_integration_api: false
+pangolin_integration_port: 3003
+# A root API key with every permission, made once under Server Admin > API Keys, as <id>.<secret>. In Vault.
+# With it the role manages the organization, the sites (every inventory host with pangolin_site: true) and their
+# resources, and removes those it does not know.
+pangolin_api_key: ""
+# The organization the sites and resources belong to; created when missing.
+pangolin_org_id: ""
+pangolin_org_name: "{{ pangolin_org_id }}"
+pangolin_org_subnet: 100.90.128.0/20
+pangolin_org_utility_subnet: 100.96.128.0/20
+# The secret each site's Newt ID and secret are derived from, on the server and on every site. In Vault.
+pangolin_site_secret: ""
+# The hosts a server reads its sites from.
+pangolin_sites_group: all
+
+# --- A site: Newt on a host, which tunnels out to the server -----------------------------------------------------------
+# Applied with tasks_from: site. Its resources are declared here, on the site, and the server applies them.
+pangolin_site: false
+pangolin_site_name: "{{ inventory_hostname }}"
+# The server's URL Newt connects to, https://<pangolin_dashboard_domain>.
+pangolin_site_endpoint: ""
+# Public resources served through this site, as Pangolin blueprints' public-resources: each target goes through this
+# site. For example:
+#   notify:
+#     name: Notify
+#     protocol: http
+#     full-domain: notify.example.com
+#     auth:
+#       sso-enabled: false       # the app has its own login
+#     targets:
+#       - hostname: notify-ntfy-1  # the container, on a network of pangolin_site_networks
+#         port: 8080
+#         method: http
+pangolin_site_resources: {}
+# The Docker networks of the containers the site's resources reach, which Newt joins.
+pangolin_site_networks: []
+pangolin_site_dir: /srv/pangolin-site
+pangolin_site_project_name: pangolin-site
+pangolin_newt_image: fosrl/newt:1.22.2
+pangolin_newt_memory_limit: 128m
+# Extra host names for Newt, {name: address}, as Compose's extra_hosts.
+pangolin_site_extra_hosts: {}

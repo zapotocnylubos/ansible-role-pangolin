@@ -1,0 +1,69 @@
+---
+# A site: Newt, which dials out to the server and carries the site's resources to the containers it reaches over
+# Docker networks. Its ID and secret are derived from pangolin_site_secret, as the server derives them when it makes
+# the site, so neither is stored.
+- name: Check the site's settings
+  ansible.builtin.assert:
+    that:
+      - pangolin_site_name is match('^[a-z0-9][a-z0-9-]*$')
+      - pangolin_site_endpoint is match('^https?://[^/\s]+$')
+      - pangolin_site_secret | length >= 16
+      - pangolin_site_networks is not string
+      - pangolin_site_networks | rejectattr('name', 'defined') | list | length == 0
+      - pangolin_site_networks | map(attribute='name') | reject('match', '^[A-Za-z0-9][A-Za-z0-9_.-]*$') | list | length == 0
+      - pangolin_site_networks | map(attribute='name') | unique | length == pangolin_site_networks | length
+      - pangolin_site_networks | map(attribute='name') | intersect([pangolin_site_project_name, 'default']) | length == 0
+      - pangolin_site_extra_hosts is mapping
+    fail_msg: >-
+      pangolin_site_name is lowercase letters, digits and dashes; pangolin_site_endpoint the server's URL,
+      https://<pangolin_dashboard_domain>; pangolin_site_secret at least 16 characters, the server's; each of
+      pangolin_site_networks a name, given once, other than the site's own and default.
+    quiet: true
+
+# The networks belong to the stacks of the containers the resources reach, which must be deployed first.
+- name: Look for the site's networks # noqa: command-instead-of-module
+  ansible.builtin.command: >-
+    docker network inspect --format '{{ '{{' }}.Name{{ '}}' }}'
+    {{ pangolin_site_networks | map(attribute='name') | map('quote') | join(' ') }}
+  register: pangolin_site_networks_found
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: pangolin_site_networks | length > 0
+
+- name: Refuse to start without them
+  ansible.builtin.assert:
+    that:
+      - pangolin_site_networks_found is skipped or pangolin_site_networks_found.rc == 0
+    fail_msg: >-
+      Some of {{ pangolin_site_networks | map(attribute='name') | join(', ') }} do not exist yet:
+      {{ pangolin_site_networks_found.stderr | default('') }}. Deploy the stacks they belong to first.
+    quiet: true
+
+- name: Create the site's directory
+  ansible.builtin.file:
+    path: "{{ pangolin_site_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0750"
+
+# Resolved here: values handed to another role are evaluated there, where role_path would be its.
+- name: Render what the site is deployed with
+  ansible.builtin.set_fact:
+    pangolin_site_stack:
+      name: "{{ pangolin_site_project_name }}"
+      compose: "{{ role_path }}/templates/site-compose.yml.j2"
+      dir: "{{ pangolin_site_dir }}"
+      secrets:
+        newt.json: "{{ {'id': _pangolin_newt_id, 'secret': _pangolin_newt_secret, 'endpoint': pangolin_site_endpoint} | to_json }}"
+      # Healthy once Newt holds its tunnel to the server.
+      wait_timeout: "{{ pangolin_wait_timeout }}"
+  no_log: true
+
+- name: Deploy the site
+  ansible.builtin.include_role:
+    name: zapotocnylubos.compose_app
+    tasks_from: deploy
+  vars:
+    compose_app_stack: "{{ pangolin_site_stack }}"

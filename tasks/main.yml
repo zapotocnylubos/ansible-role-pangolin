@@ -131,3 +131,7 @@
   ansible.builtin.file:
     path: "{{ pangolin_dir }}/secrets"
     state: absent
+
+- name: Manage the organization, its sites and their resources
+  when: pangolin_integration_api | bool and pangolin_api_key | length > 0
+  ansible.builtin.include_tasks: manage.yml

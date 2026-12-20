@@ -1,0 +1,37 @@
+---
+- name: Cleanup
+  hosts: server
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Remove the stacks and their volumes
+      community.docker.docker_compose_v2:
+        project_src: "{{ item }}"
+        state: absent
+        remove_volumes: true
+      loop:
+        - /srv/pangolin-site
+        - /srv/pangolin
+      failed_when: false
+
+    - name: Remove the stub app and its network
+      ansible.builtin.shell: |
+        docker rm --force molecule-app
+        docker network rm molecule-apps
+      changed_when: true
+      failed_when: false
+
+    - name: Remove the stacks' directories, the key and the test's names
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /srv/pangolin-site
+        - /srv/pangolin
+        - "{{ molecule_key_file }}"
+
+    - name: Forget the test's names
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        line: 127.0.0.1 pangolin.example.test notify.example.test guarded.example.test
+        state: absent

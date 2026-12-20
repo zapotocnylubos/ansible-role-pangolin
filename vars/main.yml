@@ -33,7 +33,46 @@ _pangolin_config:
       credentials: false
   traefik:
     config_token: "{{ _pangolin_traefik_config_token }}"
-  flags: "{{ pangolin_flags }}"
+  flags: "{{ pangolin_flags | combine({'enable_integration_api': true} if pangolin_integration_api | bool else {}) }}"
+
+# The integration API listens on 3003 in the container; the role publishes it on the host's loopback.
+_pangolin_integration_config: >-
+  {{ {'server': {'integration_port': 3003}} if pangolin_integration_api | bool else {} }}
+_pangolin_api: "http://127.0.0.1:{{ pangolin_integration_port }}/v1"
+
+# Each site's Newt ID and secret, derived from pangolin_site_secret and the site's name, so the server and the site
+# compute the same without either being stored. Lowercase hex, as long as Pangolin's own.
+_pangolin_newt_id: "{{ (pangolin_site_secret ~ ':newt-id:' ~ pangolin_site_name) | hash('sha256') | truncate(15, True, '') }}"
+_pangolin_newt_secret: "{{ (pangolin_site_secret ~ ':newt-secret:' ~ pangolin_site_name) | hash('sha256') | truncate(48, True, '') }}"
+
+# The sites the server knows: every host of pangolin_sites_group with pangolin_site true, by name.
+_pangolin_site_hosts: >-
+  {{ groups[pangolin_sites_group] | default([]) | map('extract', hostvars) | selectattr('pangolin_site', 'defined')
+     | rejectattr('pangolin_site', 'in', [false, 'false', 'False', 'no', '0', 0, '']) | map(attribute='inventory_hostname')
+     | list }}
+_pangolin_sites: >-
+  {%- set sites = [] -%}
+  {%- for host in _pangolin_site_hosts -%}
+  {%-   set name = hostvars[host].pangolin_site_name | default(host) -%}
+  {%-   set _ = sites.append({
+          'name': name,
+          'newt_id': (pangolin_site_secret ~ ':newt-id:' ~ name) | hash('sha256') | truncate(15, True, ''),
+          'newt_secret': (pangolin_site_secret ~ ':newt-secret:' ~ name) | hash('sha256') | truncate(48, True, ''),
+          'resources': hostvars[host].pangolin_site_resources | default({})}) -%}
+  {%- endfor -%}
+  {{ sites }}
+# Every site's resources in one blueprint, each target sent through the site that declares it. Pangolin's sign-in is
+# on unless a resource turns it off: a blueprint without auth makes a resource anyone reaches.
+_pangolin_resources: >-
+  {%- set resources = {} -%}
+  {%- for site in _pangolin_sites -%}
+  {%-   for key, resource in site.resources.items() -%}
+  {%-     set targets = resource.targets | default([]) | map('combine', {'site': site.name}) | list -%}
+  {%-     set _ = resources.update({key: {'name': key, 'auth': {'sso-enabled': true}}
+                                      | combine(resource, recursive=True) | combine({'targets': targets})}) -%}
+  {%-   endfor -%}
+  {%- endfor -%}
+  {{ resources }}
 
 _pangolin_raw_entrypoints: >-
   {%- set eps = {} -%}

@@ -1,0 +1,98 @@
+---
+- name: Prepare the server, and a root API key as the UI makes one
+  hosts: server
+  become: true
+  gather_facts: false
+  vars:
+    api: https://pangolin.example.test/api/v1
+    # Pangolin refuses an API call from a browser without it.
+    csrf:
+      X-CSRF-Token: x-csrf-protection
+  tasks:
+    - name: Name the test's domains on the runner
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        line: 127.0.0.1 pangolin.example.test notify.example.test guarded.example.test
+
+    - name: Deploy Pangolin with its integration API, before any key exists
+      ansible.builtin.include_role:
+        name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+      vars:
+        pangolin_api_key: ""
+
+    - name: Read the setup token Pangolin printed
+      ansible.builtin.command: docker compose --project-directory /srv/pangolin logs pangolin
+      register: prepare_log
+      until: "'Token:' in prepare_log.stdout"
+      retries: 30
+      delay: 2
+      changed_when: false
+
+    - name: Make the server admin with it
+      ansible.builtin.uri:
+        url: "{{ api }}/auth/set-server-admin"
+        method: PUT
+        headers: "{{ csrf }}"
+        body_format: json
+        body:
+          email: admin@example.test
+          password: Molecule-Password-0123!
+          setupToken: "{{ prepare_log.stdout | regex_search('Token: (\\S+)', '\\1') | first }}"
+        validate_certs: false
+
+    - name: Log in as the admin
+      ansible.builtin.uri:
+        url: "{{ api }}/auth/login"
+        method: POST
+        headers: "{{ csrf }}"
+        body_format: json
+        body:
+          email: admin@example.test
+          password: Molecule-Password-0123!
+        validate_certs: false
+      register: prepare_login
+
+    - name: Make a root API key
+      ansible.builtin.uri:
+        url: "{{ api }}/api-key"
+        method: PUT
+        headers: "{{ csrf | combine({'Cookie': prepare_login.cookies_string}) }}"
+        body_format: json
+        body:
+          name: ansible
+        validate_certs: false
+        status_code: [200, 201]
+      register: prepare_key
+
+    # The UI's "every permission" is every action Pangolin knows, which its server code lists.
+    - name: List every action
+      ansible.builtin.command: >-
+        docker compose --project-directory /srv/pangolin exec -T pangolin
+        grep -aoE 'ActionsEnum[0-9]*\["[A-Za-z]+"\] = "[A-Za-z]+"' /app/dist/server.mjs
+      register: prepare_actions
+      changed_when: false
+
+    - name: Give the key every action
+      ansible.builtin.uri:
+        url: "{{ api }}/api-key/{{ prepare_key.json.data.apiKeyId }}/actions"
+        method: POST
+        headers: "{{ csrf | combine({'Cookie': prepare_login.cookies_string}) }}"
+        body_format: json
+        body:
+          actionIds: "{{ prepare_actions.stdout_lines | map('regex_replace', '^.*= \"([A-Za-z]+)\"$', '\\1') | unique | list }}"
+        validate_certs: false
+
+    - name: Keep the key for converge
+      ansible.builtin.copy:
+        content: "{{ prepare_key.json.data.apiKeyId }}.{{ prepare_key.json.data.apiKey }}"
+        dest: "{{ molecule_key_file }}"
+        mode: "0600"
+
+    # The app the site's resources reach, with a stack and network of its own; it answers with the request it got.
+    - name: Start the stub app
+      ansible.builtin.shell: |
+        set -e
+        docker network inspect molecule-apps >/dev/null 2>&1 || docker network create molecule-apps
+        docker inspect molecule-app >/dev/null 2>&1 || docker run --detach --name molecule-app --network molecule-apps \
+          --restart unless-stopped traefik/whoami:v1.12.0
+      changed_when: true

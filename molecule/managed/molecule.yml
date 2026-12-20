@@ -1,0 +1,32 @@
+---
+# Pangolin managed from code, on the machine Molecule runs on, which must be disposable and have Docker with the
+# Compose plugin: a CI runner, or a throwaway VM. Two inventory hosts on it: the server, and a site whose Newt tunnels
+# a resource to a stub backend. Prepare makes the root API key the way the UI does, which the role then manages with.
+ansible:
+  cfg:
+    defaults:
+      interpreter_python: /usr/bin/python3
+      roles_path: ${MOLECULE_PROJECT_DIRECTORY}/.ansible/roles
+  executor:
+    backend: ansible-playbook
+    args:
+      ansible_playbook:
+        - --diff
+        - --inventory=${MOLECULE_SCENARIO_DIRECTORY}/inventory.yml
+  playbooks:
+    prepare: prepare.yml
+    converge: converge.yml
+    verify: verify.yml
+    cleanup: cleanup.yml
+
+scenario:
+  name: managed
+  test_sequence:
+    - syntax
+    - prepare
+    - check
+    - converge
+    - idempotence
+    - check
+    - verify
+    - cleanup

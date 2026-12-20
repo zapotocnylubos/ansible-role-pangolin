@@ -156,3 +156,87 @@ argument_specs:
       pangolin_wait_timeout:
         type: int
         description: Seconds to wait for every service to be healthy.
+      pangolin_integration_api:
+        type: bool
+        description: Turn on Pangolin's integration API, published on the host's loopback only.
+      pangolin_integration_port:
+        type: int
+        description: The loopback port the integration API is published on.
+      pangolin_api_key:
+        type: str
+        no_log: true
+        description:
+          - A root API key with every permission, as <id>.<secret>, made once under Server Admin > API Keys. In Vault.
+          - With it and pangolin_integration_api, the role manages the organization, its sites and their resources.
+      pangolin_org_id:
+        type: str
+        description: The organization the sites and resources belong to; created when missing.
+      pangolin_org_name:
+        type: str
+        description: The organization's name, when the role creates it.
+      pangolin_org_subnet:
+        type: str
+        description: The organization's subnet, when the role creates it.
+      pangolin_org_utility_subnet:
+        type: str
+        description: The organization's utility subnet, when the role creates it.
+      pangolin_site_secret:
+        type: str
+        no_log: true
+        description: The secret every site's Newt ID and secret are derived from, the same on the server and the sites. In Vault.
+      pangolin_sites_group:
+        type: str
+        description: The inventory group whose hosts with pangolin_site true are the sites.
+  site:
+    short_description: Run Newt, which connects a host to the Pangolin server as a site.
+    description:
+      - Newt dials out to the server and carries the site's resources to the containers it reaches over Docker networks.
+      - The server makes the site and its resources; this host only declares them, in pangolin_site_resources.
+      - Docker Engine with the Compose plugin must already be installed.
+    options:
+      pangolin_site:
+        type: bool
+        description: This host is a site; the server makes it.
+      pangolin_site_name:
+        type: str
+        description: The site's name in Pangolin, lowercase letters, digits and dashes.
+      pangolin_site_endpoint:
+        type: str
+        required: true
+        description: The server's URL, https://<pangolin_dashboard_domain>.
+      pangolin_site_secret:
+        type: str
+        required: true
+        no_log: true
+        description: The secret the site's Newt ID and secret are derived from, the server's. In Vault.
+      pangolin_site_resources:
+        type: dict
+        description: Public resources served through this site, as a blueprint's public-resources; the server applies them.
+      pangolin_site_networks:
+        type: list
+        elements: dict
+        description: The Docker networks of the containers the resources reach, each a name.
+      pangolin_site_dir:
+        type: str
+        description: Where the site's stack lives on the host.
+      pangolin_site_project_name:
+        type: str
+        description: The site's Compose project name, and its network's.
+      pangolin_newt_image:
+        type: str
+        description: Newt's image, pinned exactly.
+      pangolin_newt_memory_limit:
+        type: str
+        description: Newt's memory limit.
+      pangolin_site_extra_hosts:
+        type: dict
+        description: Extra host names for Newt, as name to address.
+      pangolin_wait_timeout:
+        type: int
+        description: Seconds to wait for Newt to be healthy, which it is once its tunnel is up.
+      pangolin_log_max_size:
+        type: str
+        description: The size at which Docker rotates Newt's log.
+      pangolin_log_max_file:
+        type: int
+        description: How many rotated logs Docker keeps.

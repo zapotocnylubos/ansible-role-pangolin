@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.3.0 (2026-12-20)
+
+- Managed from code: with `pangolin_integration_api` and a root `pangolin_api_key`, the role creates the organization
+  (`pangolin_org_id`), makes a site for every inventory host with `pangolin_site: true`, with a Newt ID and secret
+  derived from `pangolin_site_secret`, and applies each site's `pangolin_site_resources` as a blueprint whenever they
+  differ from Pangolin's. Sites and public resources the inventory does not declare are removed; a site made with
+  another Newt ID is made again. Check mode reports all of it.
+- Resources are created with Pangolin's sign-in on unless they turn it off: a blueprint without `auth` would leave it
+  off.
+- `tasks_from: site` runs Newt on a site's host: as nobody, read-only, its ID and secret in a Compose secret, on the
+  Docker networks of the containers it reaches, healthy once its tunnel is up.
+- The integration API is published on the host's loopback only.
+- Molecule's `managed` scenario makes a root key as the UI does, then a site whose Newt tunnels a resource to a stub
+  app, and checks drift in the UI undone, undeclared sites and resources removed, and a wrong key refused.
+
 ## 1.2.0 (2026-12-18)
 
 - An empty `pangolin_https_port` publishes no HTTPS port, for a front on the stack's network that reaches Traefik

@@ -1,0 +1,151 @@
+---
+- name: Verify
+  hosts: server
+  become: true
+  gather_facts: false
+  vars:
+    api: http://127.0.0.1:3003/v1
+    auth:
+      Authorization: "Bearer {{ pangolin_api_key }}"
+    # curl, not uri: only curl sends a name to 127.0.0.1 with --resolve and keeps TLS SNI right; the certificate is
+    # Traefik's own, as the staging CA's cannot be issued for example.test.
+    curl: curl --silent --show-error --insecure --max-time 10
+  tasks:
+    - name: Read the site
+      ansible.builtin.uri:
+        url: "{{ api }}/org/molecule/site/site"
+        headers: "{{ auth }}"
+      register: verify_site
+
+    - name: The server made it with the Newt ID the site derived, and Newt is connected
+      ansible.builtin.assert:
+        that:
+          - verify_site.json.data.newtId == (pangolin_site_secret ~ ':newt-id:site') | hash('sha256') | truncate(15, True, '')
+          - verify_site.json.data.online | bool
+        fail_msg: "{{ verify_site.json.data | to_json }}"
+        quiet: true
+
+    - name: The resource without Pangolin's sign-in reaches the app through the tunnel
+      ansible.builtin.command: "{{ curl }} --resolve notify.example.test:443:127.0.0.1 https://notify.example.test/"
+      register: verify_notify
+      until: "'Host: notify.example.test' in verify_notify.stdout"
+      retries: 30
+      delay: 2
+      changed_when: false
+
+    - name: The resource declared without auth asks for Pangolin's sign-in
+      ansible.builtin.command: >-
+        {{ curl }} --output /dev/null --write-out '%{http_code} %{redirect_url}'
+        --resolve guarded.example.test:443:127.0.0.1 https://guarded.example.test/
+      register: verify_guarded
+      changed_when: false
+      failed_when: >-
+        verify_guarded.stdout.split(' ')[0] not in ['302', '303', '307'] or 'pangolin.example.test' not in verify_guarded.stdout
+
+    - name: Read the resources
+      ansible.builtin.uri:
+        url: "{{ api }}/org/molecule/public-resources?pageSize=1000&page=1"
+        headers: "{{ auth }}"
+      register: verify_resources
+
+    # --- What changed by hand goes back ---------------------------------------------------------------------------------
+    - name: Turn the sign-in on, by hand, and make a site no host declares
+      ansible.builtin.uri:
+        url: "{{ item.url }}"
+        method: "{{ item.method }}"
+        headers: "{{ auth }}"
+        body_format: json
+        body: "{{ item.body }}"
+        status_code: [200, 201]
+      loop:
+        - url: "{{ api }}/public-resource/{{ (verify_resources.json.data.resources | selectattr('niceId', 'equalto', 'notify') | first).resourceId }}"
+          method: POST
+          body:
+            sso: true
+        - url: "{{ api }}/org/molecule/site"
+          method: PUT
+          body:
+            name: stray
+            niceId: stray
+            type: newt
+            newtId: strayaaaaaaaaaa
+            secret: 0123456789abcdef0123456789abcdef0123456789abcdef
+      loop_control:
+        label: "{{ item.method }} {{ item.url }}"
+
+    - name: Apply the role again
+      ansible.builtin.include_role:
+        name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+
+    - name: Read the sites and resources again
+      ansible.builtin.uri:
+        url: "{{ api }}/org/molecule/{{ item }}?pageSize=1000&page=1"
+        headers: "{{ auth }}"
+      loop:
+        - sites
+        - public-resources
+      register: verify_after_drift
+
+    - name: The sign-in is off again, and the stray site gone
+      ansible.builtin.assert:
+        that:
+          - (verify_after_drift.results[1].json.data.resources | selectattr('niceId', 'equalto', 'notify') | first).sso == 0
+          - verify_after_drift.results[0].json.data.sites | map(attribute='niceId') | list == ['site']
+        quiet: true
+
+    # --- A resource the site no longer declares is removed --------------------------------------------------------------
+    - name: Declare only notify on the site
+      ansible.builtin.set_fact:
+        pangolin_site_resources: "{{ {'notify': hostvars['site'].pangolin_site_resources.notify} }}"
+      delegate_to: site
+      delegate_facts: true
+
+    - name: Apply the role with it
+      ansible.builtin.include_role:
+        name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+
+    - name: Read the resources once more
+      ansible.builtin.uri:
+        url: "{{ api }}/org/molecule/public-resources?pageSize=1000&page=1"
+        headers: "{{ auth }}"
+      register: verify_after_removal
+
+    - name: Guarded is gone, notify still serves
+      ansible.builtin.assert:
+        that:
+          - verify_after_removal.json.data.resources | map(attribute='niceId') | list == ['notify']
+        quiet: true
+
+    - name: The app still answers through the tunnel
+      ansible.builtin.command: "{{ curl }} --resolve notify.example.test:443:127.0.0.1 https://notify.example.test/"
+      register: verify_still
+      until: "'Host: notify.example.test' in verify_still.stdout"
+      retries: 15
+      delay: 2
+      changed_when: false
+
+    # --- A wrong key is refused before anything changes -------------------------------------------------------------------
+    - name: A key the API does not take
+      block:
+        - name: Apply the role with a wrong key
+          ansible.builtin.include_role:
+            name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+            tasks_from: manage
+          vars:
+            pangolin_api_key: wrong.key
+
+        - name: Not refused
+          ansible.builtin.set_fact:
+            verify_wrong_key_accepted: true
+      rescue:
+        - name: Refused with a reason
+          ansible.builtin.assert:
+            that:
+              - "'pangolin_api_key must be a root key' in ansible_failed_result.msg"
+            quiet: true
+
+    - name: Refused
+      ansible.builtin.assert:
+        that:
+          - verify_wrong_key_accepted is not defined
+        quiet: true

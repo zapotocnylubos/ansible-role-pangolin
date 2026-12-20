@@ -1,2 +1,2 @@
 # {{ ansible_managed }}
-{{ _pangolin_config | combine(pangolin_config_overrides, recursive=True) | to_nice_yaml(indent=2, sort_keys=False) }}
+{{ _pangolin_config | combine(_pangolin_integration_config, pangolin_config_overrides, recursive=True) | to_nice_yaml(indent=2, sort_keys=False) }}

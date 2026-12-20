@@ -108,6 +108,11 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+{% if pangolin_integration_api | bool %}
+    # The integration API, for the role on this host: on its loopback only.
+    ports:
+      - 127.0.0.1:{{ pangolin_integration_port }}:3003
+{% endif %}
     volumes:
       - pangolin:/app/config/db
       - letsencrypt:/app/config/letsencrypt:ro

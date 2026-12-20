@@ -16,6 +16,9 @@ You set three values; the role writes the configuration, starts the stack and wa
 - Deployed by [`zapotocnylubos.compose_app`](https://github.com/zapotocnylubos/ansible-role-compose-app), the same way as every other stack on the host: a dump of Pangolin's database before every change,
   a wait until every service is healthy, and a check that only Gerbil, the front door, publishes on every address.
 - Raw TCP and UDP resources by listing their ports.
+- **Managed from code, if you want it:** the organization, its sites and their public resources declared in the
+  inventory and kept so through Pangolin's integration API, and on each site's host its Newt connector. One API key,
+  made once in the UI, is the only click. See [Managed from code](#managed-from-code).
 - Safe to run again: a second run changes nothing.
 
 ## Requirements
@@ -33,7 +36,7 @@ Add the role and the collections it uses to your `requirements.yml`:
 roles:
   - name: zapotocnylubos.pangolin
     src: git+https://github.com/zapotocnylubos/ansible-role-pangolin.git
-    version: v1.2.0
+    version: v1.3.0
   - name: zapotocnylubos.compose_app
     src: git+https://github.com/zapotocnylubos/ansible-role-compose-app.git
     version: v1.0.0
@@ -104,6 +107,105 @@ The ones you are most likely to change. Every option, with its default, is in
 | `pangolin_acme_dns_provider`            | HTTP challenge                | A Traefik DNS provider, for wildcard certificates.        |
 | `pangolin_config_overrides`             | `{}`                          | Anything else for `config.yml`, merged in.                |
 | `pangolin_traefik_config_overrides`     | `{}`                          | Anything else for `traefik.yml`, merged in.               |
+| `pangolin_integration_api`              | `false`                       | The integration API, on the host's loopback only.         |
+| `pangolin_integration_port`             | `3003`                        | Its loopback port.                                        |
+| `pangolin_api_key`                      | `""`                          | A root API key, `<id>.<secret>`: with it the role manages the organization, sites and resources. In Vault. |
+| `pangolin_org_id`                       | required with the key         | The organization; created when missing.                   |
+| `pangolin_org_name`, `_subnet`, `_utility_subnet` | the ID, Pangolin's own | What the organization is created with.                 |
+| `pangolin_site_secret`                  | required with sites           | Every site's Newt ID and secret are derived from it. In Vault. |
+| `pangolin_sites_group`                  | `all`                         | The group whose hosts with `pangolin_site: true` are the sites. |
+
+On a site's host, with `tasks_from: site`:
+
+| Variable                                | Default                       | What it does                                              |
+| --------------------------------------- | ----------------------------- | --------------------------------------------------------- |
+| `pangolin_site`                         | `false`                       | This host is a site; the server makes it.                 |
+| `pangolin_site_name`                    | the inventory name            | Its name in Pangolin.                                     |
+| `pangolin_site_endpoint`                | required                      | The server's URL, `https://<pangolin_dashboard_domain>`.  |
+| `pangolin_site_resources`               | `{}`                          | The public resources it serves, as a blueprint's `public-resources`. |
+| `pangolin_site_networks`                | `[]`                          | The Docker networks of the containers they reach.         |
+| `pangolin_site_extra_hosts`             | `{}`                          | Extra host names for Newt, `{name: address}`.             |
+| `pangolin_newt_image`                   | current release               | Newt's image.                                             |
+| `pangolin_site_dir`, `_project_name`, `pangolin_newt_memory_limit` | `/srv/pangolin-site`, `pangolin-site`, `128m` | Where and how it runs. |
+
+## Managed from code
+
+Sites and public resources live in Pangolin's database, which the UI edits. With the integration API turned on and a
+root API key, the role keeps them as the inventory declares instead: each site's host says what it serves, the server
+makes it so, and Git has the history.
+
+| Part | Declared | The role |
+| --- | --- | --- |
+| The organization | `pangolin_org_id` | creates it when missing |
+| Sites | `pangolin_site: true` on a host | makes each, with a Newt ID and secret derived from `pangolin_site_secret`, so neither is stored; removes every other site |
+| Public resources | `pangolin_site_resources` on the site's host | applies them as a blueprint whenever they differ from Pangolin's, a change made in the UI included; removes every other public resource |
+| Newt | the same host, with `tasks_from: site` | runs it, with the derived ID and secret, on the Docker networks of the containers it reaches |
+
+**The one click: a root API key.** Pangolin makes API keys only in its UI. Under **Server Admin > API Keys**, create
+one with every permission, and keep `<id>.<secret>` in Vault. From then on the role needs no UI.
+
+```yaml
+# group_vars/all.yml: the server and every site derive the same Newt IDs and secrets from it
+pangolin_site_secret: "{{ vault_pangolin_site_secret }}"   # openssl rand -hex 32
+```
+
+```yaml
+# host_vars/proxy.yml: the server, as in the quick start, and
+pangolin_integration_api: true
+pangolin_api_key: "{{ vault_pangolin_api_key }}"
+pangolin_org_id: example
+```
+
+```yaml
+# host_vars/apps.yml: a site, and what it serves
+pangolin_site: true
+pangolin_site_endpoint: https://pangolin.example.com
+pangolin_site_networks:
+  - name: notify                     # the stack of the container below
+pangolin_site_resources:
+  notify:                            # its key in Pangolin, lowercase letters, digits and dashes
+    name: Notify
+    protocol: http
+    full-domain: notify.example.com
+    auth:
+      sso-enabled: false             # the app signs people in itself
+    targets:
+      - hostname: notify-ntfy-1      # the container, on a network Newt joins
+        port: 8080
+        method: http
+```
+
+```yaml
+# playbook.yml: the server first, which makes the site; then the site's stacks, then Newt
+- name: Pangolin
+  hosts: proxy
+  become: true
+  roles:
+    - zapotocnylubos.pangolin
+
+- name: Apps
+  hosts: apps
+  become: true
+  tasks:
+    - name: Run Newt
+      ansible.builtin.include_role:
+        name: zapotocnylubos.pangolin
+        tasks_from: site
+```
+
+Each resource takes the fields of a blueprint's
+[`public-resources`](https://docs.pangolin.net/manage/blueprints); the role adds each target's `site`.
+
+**Pangolin's sign-in is on unless a resource turns it off.** A blueprint without `auth` makes a resource anyone reaches;
+the role sends `sso-enabled: true` for every resource that does not say otherwise.
+
+**What the role removes.** A blueprint creates and updates, never removes, so the role removes every site and public
+resource of the organization the inventory does not declare. An inventory declaring none, while the organization has
+some, is refused: that is more likely a lost variable file than a decision. A site whose Newt ID is not the derived
+one, made by hand or before `pangolin_site_secret` changed, is made again, and its resources' targets with it.
+
+**The integration API** listens on the host's loopback (`pangolin_integration_port`, 3003) and nowhere else: Traefik
+routes nothing to it.
 
 ## Recipes
 
@@ -284,7 +386,17 @@ bin/setup                   # the pinned tools in .venv, and the collections
 .venv/bin/molecule test     # runs the role against this machine: use a throwaway VM
 ```
 
-CI runs the same on every push, including Molecule against a real Docker on the runner.
+CI runs the same on every push, including Molecule against a real Docker on the runner, in two scenarios.
+
+`managed` covers the role managing Pangolin: prepare makes a root API key the way the UI does, then:
+- check mode on a server with no organization yet, and again once converged;
+- the organization, and a site made with the Newt ID its host derives, whose Newt connects;
+- a resource with Pangolin's sign-in off reaching a stub app through the tunnel, and one declared without `auth`
+  asking for the sign-in;
+- the sign-in turned on in the UI turned off again, and a site made by hand removed;
+- a resource the site no longer declares removed, while the other still serves;
+- a wrong key refused before anything changes;
+- idempotence.
 
 ## License
 

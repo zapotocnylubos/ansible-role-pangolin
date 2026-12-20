@@ -1,0 +1,72 @@
+# {{ ansible_managed }}
+name: {{ pangolin_site_project_name }}
+
+services:
+  # Newt: dials out to the server and carries the site's resources to their containers, on their stacks' networks, as
+  # a front does; it publishes nothing.
+  proxy:
+    image: {{ pangolin_newt_image }}
+    restart: unless-stopped
+    command:
+      - newt
+      - --config-file
+      - /run/secrets/newt.json
+      - --health-file
+      - /tmp/healthy
+      # Only public resources come through it: no Pangolin clients, no SSH.
+      - --disable-clients
+      - --disable-ssh
+    user: "65534:65534"
+    environment:
+      HOME: /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    secrets:
+      - newt.json
+{% if pangolin_site_extra_hosts %}
+    extra_hosts:
+{% for name, address in pangolin_site_extra_hosts.items() %}
+      - "{{ name }}:{{ address }}"
+{% endfor %}
+{% endif %}
+    networks:
+      default: {}
+{% for network in pangolin_site_networks %}
+      {{ network.name }}: {}
+{% endfor %}
+    healthcheck:
+      test:
+        - CMD
+        - test
+        - -f
+        - /tmp/healthy
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: {{ pangolin_newt_memory_limit }}
+    logging:
+      driver: json-file
+      options:
+        max-size: {{ pangolin_log_max_size }}
+        max-file: "{{ pangolin_log_max_file }}"
+
+networks:
+  default:
+    name: {{ pangolin_site_project_name }}
+{% for network in pangolin_site_networks %}
+  {{ network.name }}:
+    external: true
+{% endfor %}
+
+secrets:
+  newt.json:
+    file: /etc/compose-app/{{ pangolin_site_project_name }}/newt.json
