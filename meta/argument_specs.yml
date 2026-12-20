@@ -78,8 +78,8 @@ argument_specs:
         type: str
         description: The host address ports are published on; empty for every address.
       pangolin_http_port:
-        type: int
-        description: The host port for HTTP.
+        type: raw
+        description: The host port for HTTP; empty publishes none, for a front that reaches Traefik over the network.
       pangolin_https_port:
         type: raw
         description: The host port for HTTPS; empty publishes none, for a front that reaches Traefik over the network.

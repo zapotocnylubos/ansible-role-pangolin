@@ -6,6 +6,20 @@
   vars:
     pangolin_dir: /srv/pangolin
     dashboard: pangolin.example.test
+    # The role applied again from the controller, as converge does, with --extra-vars appended.
+    verify_apply: >-
+      ansible-playbook --inventory {{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}/inventory.yml
+      {{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}/converge.yml
+    verify_containers: pangolin-traefik-1 pangolin-gerbil-1 pangolin-pangolin-1
+    verify_volumes: pangolin letsencrypt traefik-plugins
+    # Prints each file in the volumes Traefik and Pangolin write to that is not their user's.
+    verify_foreign_files: >-
+      for v in {{ verify_volumes }}; do
+      find "$(docker volume inspect --format '{{ '{{' }}.Mountpoint{{ '}}' }}' pangolin_$v)" \( ! -uid 1000 -o ! -gid 1000 \);
+      done
+    # curl, since it reaches the stack by host name on 127.0.0.1 with --resolve, which the uri module cannot do.
+    verify_api: >-
+      curl -sk -o /dev/null -w '%{http_code}' --resolve {{ dashboard }}:443:127.0.0.1 https://{{ dashboard }}/api/v1/
   tasks:
     - name: List the stack's containers
       ansible.builtin.command: docker compose --project-directory {{ pangolin_dir }} ps --all --format json
@@ -31,7 +45,6 @@
         that:
           - "'Plugins are disabled' not in verify_traefik_log.stdout"
 
-    # curl, not uri: only curl can send a host name to 127.0.0.1 with --resolve and keep TLS SNI right.
     - name: Read Gerbil's log
       ansible.builtin.command: docker compose --project-directory {{ pangolin_dir }} logs gerbil
       register: verify_gerbil_log
@@ -90,7 +103,7 @@
           - verify_dollar.stdout == 'user:$apr1$abc'
         fail_msg: "{{ verify_dollar.stdout }}"
 
-    # curl, since it reaches the stack by host name on 127.0.0.1 with --resolve, which the uri module cannot do.
+    # curl, not uri: only curl can send a host name to 127.0.0.1 with --resolve and keep TLS SNI right.
     - name: Request the dashboard over HTTP  # noqa: command-instead-of-module
       ansible.builtin.command: >-
         curl -s -o /dev/null -w '%{http_code}'
@@ -139,13 +152,67 @@
           - verify_secret.stat.pw_name == 'root'
           - verify_secret_read.rc != 0
 
+    - name: Read the services' users and file systems
+      ansible.builtin.command: >-
+        docker inspect --format '{{ '{{' }}.Config.User{{ '}}' }} {{ '{{' }}.HostConfig.ReadonlyRootfs{{ '}}' }}'
+        {{ verify_containers }}
+      register: verify_users
+      changed_when: false
+
+    - name: Find files in the volumes that are not Traefik's and Pangolin's user's  # noqa: command-instead-of-shell (a loop, in the variable)
+      ansible.builtin.shell: "{{ verify_foreign_files }}"
+      register: verify_foreign
+      changed_when: false
+
+    - name: Read Pangolin's log
+      ansible.builtin.command: docker compose --project-directory {{ pangolin_dir }} logs pangolin
+      register: verify_pangolin_log
+      changed_when: false
+
+    - name: Traefik and Pangolin run as their user on read-only file systems, Gerbil as root, and nothing is refused
+      ansible.builtin.assert:
+        that:
+          - verify_users.stdout_lines == ['1000:1000 true', ' false', '1000:1000 true']
+          - verify_foreign.stdout == ''
+          - verify_pangolin_log.stdout is not search('(?i)EACCES|EROFS|EPERM|permission denied|read-only file system')
+        fail_msg: "{{ verify_users.stdout_lines + verify_foreign.stdout_lines + verify_pangolin_log.stdout_lines[-30:] }}"
+
+    - name: Note the containers
+      ansible.builtin.command: docker inspect --format '{{ '{{' }}.Id{{ '}}' }}' {{ verify_containers }}
+      register: verify_ids
+      changed_when: false
+
+    - name: Apply the role with another Traefik log level
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: "{{ verify_apply }} --extra-vars pangolin_traefik_log_level=DEBUG"
+      changed_when: true
+
+    - name: Read the containers again
+      ansible.builtin.command: docker inspect --format '{{ '{{' }}.Id{{ '}}' }}' {{ verify_containers }}
+      register: verify_ids_traefik
+      changed_when: false
+
+    - name: Request the API through the new Traefik
+      ansible.builtin.command: "{{ verify_api }}"
+      register: verify_api_traefik
+      until: verify_api_traefik.stdout == '200'
+      retries: 15
+      delay: 2
+      changed_when: false
+
+    - name: A change of Traefik's files recreated Traefik alone, and Gerbil and Pangolin kept running
+      ansible.builtin.assert:
+        that:
+          - verify_ids_traefik.stdout_lines[0] != verify_ids.stdout_lines[0]
+          - verify_ids_traefik.stdout_lines[1:] == verify_ids.stdout_lines[1:]
+        quiet: true
+
     # A change of the running stack takes a dump of Pangolin's database first, which the way back restores.
     - name: Apply the role again with another log level
       delegate_to: localhost
       become: false
-      ansible.builtin.command: >-
-        ansible-playbook --inventory {{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}/inventory.yml
-        {{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}/converge.yml --extra-vars pangolin_log_level=debug
+      ansible.builtin.command: "{{ verify_apply }} --extra-vars pangolin_log_level=debug"
       changed_when: true
 
     - name: Read the newest dump
@@ -170,3 +237,122 @@
               | map(attribute='Health') | list == ['healthy']
         fail_msg: "{{ verify_dump.stdout_lines }}"
         quiet: true
+
+    # Files of another owner under Traefik and Pangolin that already run as their user, applied with the same settings:
+    # the deploy is forced to hand them over, which recreates Gerbil too.
+    - name: Note when Gerbil started
+      ansible.builtin.command: docker inspect --format '{{ '{{' }}.State.StartedAt{{ '}}' }}' pangolin-gerbil-1
+      register: verify_gerbil_started
+      changed_when: false
+
+    - name: Leave a file of root's beside the certificates
+      ansible.builtin.shell: >-
+        install -m 0600 /dev/null "$(docker volume inspect --format '{{ '{{' }}.Mountpoint{{ '}}' }}' pangolin_letsencrypt)/molecule-root"
+      changed_when: true
+
+    - name: Apply the role with the same settings
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: "{{ verify_apply }} --extra-vars pangolin_log_level=debug"
+      changed_when: true
+
+    - name: Read when Gerbil started, again
+      ansible.builtin.command: docker inspect --format '{{ '{{' }}.State.StartedAt{{ '}}' }}' pangolin-gerbil-1
+      register: verify_gerbil_restarted
+      changed_when: false
+
+    - name: Find files of another owner after the forced deploy  # noqa: command-instead-of-shell (a loop, in the variable)
+      ansible.builtin.shell: "{{ verify_foreign_files }}"
+      register: verify_foreign_forced
+      changed_when: false
+
+    - name: List the stack's containers after the forced deploy
+      ansible.builtin.command: docker compose --project-directory {{ pangolin_dir }} ps --all --format json
+      register: verify_ps_forced
+      changed_when: false
+
+    - name: The file was handed over, the stack is healthy, and Gerbil was recreated
+      ansible.builtin.assert:
+        that:
+          - verify_foreign_forced.stdout == ''
+          - verify_ps_forced.stdout_lines | map('from_json') | selectattr('Health', 'equalto', 'healthy') | list | length == 3
+          - verify_gerbil_restarted.stdout != verify_gerbil_started.stdout
+        fail_msg: "{{ verify_foreign_forced.stdout_lines + verify_ps_forced.stdout_lines }}"
+
+    - name: Apply the role without a WireGuard port
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: "{{ verify_apply }} --extra-vars '{\"pangolin_wireguard_port\": \"\"}'"
+      register: verify_no_wireguard
+      changed_when: false
+      failed_when: >-
+        verify_no_wireguard.rc == 0
+        or 'pangolin_wireguard_port' not in verify_no_wireguard.stdout ~ verify_no_wireguard.stderr
+
+    - name: Apply the role without an HTTP port
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: "{{ verify_apply }} --extra-vars '{\"pangolin_http_port\": \"\"}'"
+      changed_when: true
+
+    - name: Read the ports Gerbil publishes
+      ansible.builtin.command: docker inspect --format '{{ '{{' }}json .HostConfig.PortBindings{{ '}}' }}' pangolin-gerbil-1
+      register: verify_no_http
+      changed_when: false
+
+    - name: Request the API without an HTTP port
+      ansible.builtin.command: "{{ verify_api }}"
+      register: verify_api_no_http
+      until: verify_api_no_http.stdout == '200'
+      retries: 15
+      delay: 2
+      changed_when: false
+
+    - name: An empty HTTP port publishes none, and HTTPS still answers
+      ansible.builtin.assert:
+        that:
+          - "'80/tcp' not in (verify_no_http.stdout | from_json)"
+          - "'443/tcp' in (verify_no_http.stdout | from_json)"
+        fail_msg: "{{ verify_no_http.stdout }}"
+
+    # A volume of the stack's name that Compose did not make, on a host without the stack.
+    - name: Remove the stack and everything it keeps
+      ansible.builtin.shell: >-
+        docker compose --project-directory {{ pangolin_dir }} down --volumes &&
+        rm -rf {{ pangolin_dir }} /etc/compose-app/pangolin /var/backups/compose-app/pangolin
+      changed_when: true
+
+    - name: Make a volume of the stack's name that Compose did not make
+      ansible.builtin.command: docker volume create pangolin_letsencrypt
+      changed_when: true
+
+    - name: Apply the role with that volume
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: "{{ verify_apply }}"
+      register: verify_foreign_volume
+      changed_when: false
+      failed_when: >-
+        verify_foreign_volume.rc == 0
+        or 'Compose did not make them for the stack' not in verify_foreign_volume.stdout ~ verify_foreign_volume.stderr
+
+    - name: Read the volume's owner, and look for the stack
+      ansible.builtin.shell: >-
+        set -o pipefail;
+        stat -c %u "$(docker volume inspect --format '{{ '{{' }}.Mountpoint{{ '}}' }}' pangolin_letsencrypt)";
+        docker ps --all --quiet --filter label=com.docker.compose.project=pangolin | wc -l;
+        test -e {{ pangolin_dir }} && echo present || echo absent
+      args:
+        executable: /bin/bash
+      register: verify_foreign_volume_state
+      changed_when: false
+
+    - name: The volume is refused before anything changed, and left as it was
+      ansible.builtin.assert:
+        that:
+          - verify_foreign_volume_state.stdout_lines == ['0', '0', 'absent']
+        fail_msg: "{{ verify_foreign_volume_state.stdout_lines }}"
+
+    - name: Remove that volume
+      ansible.builtin.command: docker volume rm pangolin_letsencrypt
+      changed_when: true

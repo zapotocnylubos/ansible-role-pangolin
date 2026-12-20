@@ -1,4 +1,15 @@
 ---
+# Traefik and Pangolin run as the node user of Pangolin's image; Traefik as the same user, since Pangolin reads its
+# acme.json, which Traefik keeps at 0600.
+_pangolin_uid: 1000
+# The volumes they write to, which belong to that user.
+_pangolin_owned_volumes:
+  - pangolin
+  - letsencrypt
+  - traefik-plugins
+# Every volume of the stack; Gerbil's stays root's.
+_pangolin_volumes: "{{ _pangolin_owned_volumes + ['gerbil'] }}"
+
 _pangolin_dashboard_url: "https://{{ pangolin_dashboard_domain }}"
 # Without it Pangolin serves the Traefik config, every backend and header value, to anything that reaches its internal port.
 _pangolin_traefik_config_token: >-
@@ -133,7 +144,8 @@ _pangolin_traefik_config:
     entryPoint: web
 
 _pangolin_published_ports: >-
-  {{ ([pangolin_http_port ~ ':80'] + ([pangolin_https_port ~ ':443'] if pangolin_https_port not in ['', none] else [])
+  {{ (([pangolin_http_port ~ ':80'] if pangolin_http_port not in ['', none] else [])
+      + ([pangolin_https_port ~ ':443'] if pangolin_https_port not in ['', none] else [])
       + [pangolin_wireguard_port ~ ':' ~ pangolin_wireguard_port ~ '/udp',
          pangolin_clients_port ~ ':' ~ pangolin_clients_port ~ '/udp'])
      + pangolin_raw_tcp_ports | map('regex_replace', '^(.*)$', '\1:\1/tcp') | list

@@ -40,7 +40,8 @@ pangolin_flags:
 # Merged recursively over the generated config.yml, e.g. for email.smtp_*.
 pangolin_config_overrides: {}
 
-# Published ports. An empty bind address publishes on every address; an empty port is not published.
+# Published ports. An empty bind address publishes on every address. An empty HTTP or HTTPS port is not published, for
+# a front that reaches Traefik over the stack's network; the WireGuard ports are required.
 pangolin_bind_address: ""
 pangolin_http_port: 80
 pangolin_https_port: 443

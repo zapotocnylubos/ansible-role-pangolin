@@ -238,3 +238,264 @@
         that:
           - verify_wrong_key_accepted is not defined
         quiet: true
+
+# The upgrade from the last release, which ran Traefik and Pangolin as root: a managed install it made, with an
+# organization, a site and its resources, a mark in Pangolin's database and a file beside the certificates. Then the
+# way back the README gives, and the upgrade again.
+- name: Verify the upgrade from the last release
+  hosts: server
+  become: true
+  gather_facts: false
+  vars:
+    api: http://127.0.0.1:3003/v1
+    auth:
+      Authorization: "Bearer {{ pangolin_api_key }}"
+    curl: curl --silent --show-error --insecure --max-time 10
+    make_key_api: https://pangolin.example.test/api/v1
+    make_key_csrf:
+      X-CSRF-Token: x-csrf-protection
+    last_release: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/pangolin-v1.3.0"
+    # The scenario's converge from the controller, with --extra-vars appended.
+    verify_apply: >-
+      ansible-playbook --inventory {{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}/inventory.yml
+      {{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}/converge.yml
+    verify_containers: pangolin-traefik-1 pangolin-gerbil-1 pangolin-pangolin-1
+    # Prints each file in the volumes Traefik and Pangolin write to that is not their user's.
+    verify_foreign_files: >-
+      for v in pangolin letsencrypt traefik-plugins; do
+      find "$(docker volume inspect --format '{{ '{{' }}.Mountpoint{{ '}}' }}' pangolin_$v)" \( ! -uid 1000 -o ! -gid 1000 \);
+      done
+    verify_mark: >-
+      python3 -c 'import sqlite3, sys;
+      print(sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True).execute("SELECT value FROM molecule_mark").fetchone()[0])'
+      "$(docker volume inspect --format '{{ '{{' }}.Mountpoint{{ '}}' }}' pangolin_pangolin)/db.sqlite";
+      cat "$(docker volume inspect --format '{{ '{{' }}.Mountpoint{{ '}}' }}' pangolin_letsencrypt)/molecule-mark"
+  tasks:
+    - name: Remove the stacks and everything they keep
+      ansible.builtin.shell: >-
+        docker compose --project-directory /srv/pangolin-site down --volumes &&
+        docker compose --project-directory /srv/pangolin down --volumes &&
+        rm -rf /srv/pangolin /srv/pangolin-site /etc/compose-app/pangolin /etc/compose-app/pangolin-site
+        /var/backups/compose-app/pangolin /var/backups/compose-app/pangolin-site
+      changed_when: true
+
+    - name: Forget the key
+      delegate_to: localhost
+      become: false
+      ansible.builtin.file:
+        path: "{{ molecule_key_file }}"
+        state: absent
+
+    - name: Fetch the last release
+      delegate_to: localhost
+      become: false
+      ansible.builtin.git:
+        repo: https://github.com/zapotocnylubos/ansible-role-pangolin.git
+        version: v1.3.0
+        dest: "{{ last_release }}"
+        depth: 1
+
+    - name: Deploy the last release's server, before any key exists
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: >-
+        {{ verify_apply }} --limit server --extra-vars molecule_role={{ last_release }}
+        --extra-vars '{"pangolin_api_key": ""}'
+      changed_when: true
+
+    - name: Make the key
+      ansible.builtin.include_tasks: tasks/make-key.yml
+
+    - name: Deploy the last release's server and site, managed
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: "{{ verify_apply }} --extra-vars molecule_role={{ last_release }}"
+      changed_when: true
+
+    - name: Request the resource through the last release's tunnel
+      ansible.builtin.command: "{{ curl }} --resolve notify.example.test:443:127.0.0.1 https://notify.example.test/"
+      register: verify_old_notify
+      until: "'Host: notify.example.test' in verify_old_notify.stdout"
+      retries: 30
+      delay: 2
+      changed_when: false
+
+    - name: Leave a mark in the database and beside the certificates
+      ansible.builtin.shell: |
+        set -eu
+        db=$(docker volume inspect --format '{{ '{{' }}.Mountpoint{{ '}}' }}' pangolin_pangolin)/db.sqlite
+        python3 -c 'import sqlite3, sys
+        c = sqlite3.connect(sys.argv[1], timeout=30)
+        c.execute("CREATE TABLE molecule_mark (value TEXT)")
+        c.execute("INSERT INTO molecule_mark VALUES (?)", ("kept",))
+        c.commit()' "$db"
+        le=$(docker volume inspect --format '{{ '{{' }}.Mountpoint{{ '}}' }}' pangolin_letsencrypt)
+        install -m 0600 /dev/null "$le/molecule-mark"
+        echo kept > "$le/molecule-mark"
+      changed_when: true
+
+    - name: Note the containers of the last release
+      ansible.builtin.command: >-
+        docker inspect --format '{{ '{{' }}.Config.User{{ '}}' }} {{ '{{' }}.State.StartedAt{{ '}}' }}' {{ verify_containers }}
+      register: verify_old
+      changed_when: false
+
+    - name: List the dumps before the upgrade
+      ansible.builtin.find:
+        paths: /var/backups/compose-app/pangolin
+        patterns: "*.zst"
+      register: verify_dumps_old
+
+    - name: Upgrade the server and the site
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: "{{ verify_apply }}"
+      changed_when: true
+
+    - name: Read the containers after the upgrade
+      ansible.builtin.command: >-
+        docker inspect --format '{{ '{{' }}.Config.User{{ '}}' }} {{ '{{' }}.State.StartedAt{{ '}}' }}' {{ verify_containers }}
+      register: verify_new
+      changed_when: false
+
+    - name: List the dumps after the upgrade
+      ansible.builtin.find:
+        paths: /var/backups/compose-app/pangolin
+        patterns: "*.zst"
+      register: verify_dumps_new
+
+    # The dump is taken before the files change owner: the database in it is still root's.
+    - name: Read the upgrade's dump
+      vars:
+        dump: >-
+          {{ verify_dumps_new.files | map(attribute='path')
+             | difference(verify_dumps_old.files | map(attribute='path')) | sort | last | default('') }}
+      ansible.builtin.shell: >-
+        set -o pipefail;
+        test -n {{ dump | quote }} && zstd -dc {{ dump | quote }} | tar --numeric-owner -tvf - | grep 'db\.sqlite$'
+      args:
+        executable: /bin/bash
+      register: verify_upgrade_dump
+      changed_when: false
+      failed_when: verify_upgrade_dump.stdout is not search('^\S+ 0/0 ')
+
+    - name: Read the marks  # noqa: command-instead-of-shell (in the variable)
+      ansible.builtin.shell: "{{ verify_mark }}"
+      register: verify_marks
+      changed_when: false
+
+    - name: Find files of another owner after the upgrade  # noqa: command-instead-of-shell (a loop, in the variable)
+      ansible.builtin.shell: "{{ verify_foreign_files }}"
+      register: verify_foreign
+      changed_when: false
+
+    - name: List the stack's containers after the upgrade
+      ansible.builtin.command: docker compose --project-directory /srv/pangolin ps --all --format json
+      register: verify_ps
+      changed_when: false
+
+    - name: Read Pangolin's log after the upgrade
+      ansible.builtin.command: docker compose --project-directory /srv/pangolin logs pangolin
+      register: verify_log
+      changed_when: false
+
+    - name: Read the site after the upgrade, until Newt is connected
+      ansible.builtin.uri:
+        url: "{{ api }}/org/molecule/site/site"
+        headers: "{{ auth }}"
+      register: verify_upgraded_site
+      until: verify_upgraded_site.json.data.online | default(false) | bool
+      retries: 30
+      delay: 2
+
+    - name: Read the resources after the upgrade
+      ansible.builtin.uri:
+        url: "{{ api }}/org/molecule/public-resources?pageSize=1000&page=1"
+        headers: "{{ auth }}"
+      register: verify_upgraded_resources
+
+    - name: Request the resource through the tunnel after the upgrade
+      ansible.builtin.command: "{{ curl }} --resolve notify.example.test:443:127.0.0.1 https://notify.example.test/"
+      register: verify_upgraded_notify
+      until: "'Host: notify.example.test' in verify_upgraded_notify.stdout"
+      retries: 30
+      delay: 2
+      changed_when: false
+
+    - name: The upgrade kept the data and the managed resources, handed the files over, and left Gerbil running
+      ansible.builtin.assert:
+        that:
+          # The last release ran all three as root: no user.
+          - verify_old.stdout_lines | select('match', '^ ') | list | length == 3
+          - verify_new.stdout_lines[0] is match('1000:1000 ')
+          - verify_new.stdout_lines[2] is match('1000:1000 ')
+          - verify_new.stdout_lines[1] == verify_old.stdout_lines[1]
+          - verify_marks.stdout_lines == ['kept', 'kept']
+          - verify_foreign.stdout == ''
+          - verify_ps.stdout_lines | map('from_json') | selectattr('Health', 'equalto', 'healthy') | list | length == 3
+          - verify_log.stdout is not search('(?i)EACCES|EROFS|EPERM|permission denied|read-only file system')
+          - verify_upgraded_resources.json.data.resources | map(attribute='niceId') | sort == ['guarded', 'notify']
+        fail_msg: "{{ verify_old.stdout_lines + verify_new.stdout_lines + verify_marks.stdout_lines + verify_foreign.stdout_lines }}"
+
+    - name: Hand the files back to root
+      ansible.builtin.shell: >-
+        cd /srv/pangolin && docker compose stop traefik pangolin &&
+        for v in pangolin letsencrypt traefik-plugins; do
+        chown -R 0:0 "$(docker volume inspect --format '{{ '{{' }}.Mountpoint{{ '}}' }}' pangolin_$v)"; done
+      changed_when: true
+
+    - name: Roll back to the last release
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: "{{ verify_apply }} --extra-vars molecule_role={{ last_release }}"
+      changed_when: true
+
+    - name: List the stack's containers after the rollback
+      ansible.builtin.command: docker compose --project-directory /srv/pangolin ps --all --format json
+      register: verify_ps_back
+      changed_when: false
+
+    - name: Request the resource through the tunnel after the rollback
+      ansible.builtin.command: "{{ curl }} --resolve notify.example.test:443:127.0.0.1 https://notify.example.test/"
+      register: verify_back_notify
+      until: "'Host: notify.example.test' in verify_back_notify.stdout"
+      retries: 30
+      delay: 2
+      changed_when: false
+
+    - name: Read the marks after the rollback  # noqa: command-instead-of-shell (in the variable)
+      ansible.builtin.shell: "{{ verify_mark }}"
+      register: verify_marks_back
+      changed_when: false
+
+    - name: The last release runs on the files handed back
+      ansible.builtin.assert:
+        that:
+          - verify_ps_back.stdout_lines | map('from_json') | selectattr('Health', 'equalto', 'healthy') | list | length == 3
+          - verify_marks_back.stdout_lines == ['kept', 'kept']
+        fail_msg: "{{ verify_ps_back.stdout_lines }}"
+
+    - name: Upgrade again
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: "{{ verify_apply }}"
+      changed_when: true
+
+    - name: List the stack's containers after upgrading again
+      ansible.builtin.command: docker compose --project-directory /srv/pangolin ps --all --format json
+      register: verify_ps_again
+      changed_when: false
+
+    - name: Request the resource through the tunnel after upgrading again
+      ansible.builtin.command: "{{ curl }} --resolve notify.example.test:443:127.0.0.1 https://notify.example.test/"
+      register: verify_again_notify
+      until: "'Host: notify.example.test' in verify_again_notify.stdout"
+      retries: 30
+      delay: 2
+      changed_when: false
+
+    - name: Upgrading again needs nothing more
+      ansible.builtin.assert:
+        that:
+          - verify_ps_again.stdout_lines | map('from_json') | selectattr('Health', 'equalto', 'healthy') | list | length == 3
+        fail_msg: "{{ verify_ps_again.stdout_lines }}"

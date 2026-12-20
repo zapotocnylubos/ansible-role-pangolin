@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.4.0 (2026-12-20)
+
+- Traefik and Pangolin run as uid 1000, the node user of Pangolin's image, on read-only file systems; Traefik loses
+  `NET_BIND_SERVICE`, which it no longer needs. On the upgrade the role stops both after its checks, takes the dump,
+  hands the volumes `pangolin`, `letsencrypt` and `traefik-plugins` to uid 1000, and starts them again: HTTPS, the
+  dashboard and the integration API are away for tens of seconds, until Pangolin reports healthy, while Gerbil and the
+  WireGuard tunnels keep running. Rolling back to 1.3 needs the files handed back to root first, as the README shows.
+- Pangolin's `logs` directory is in memory: with `app.save_logs`, its log files last until the container stops or restarts.
+- A volume of the stack's name that Compose did not make for it is refused.
+- A change to Traefik's files recreates Traefik alone, Gerbil and its tunnels untouched; before, it recreated the
+  whole stack. `traefik.yml` is readable by all, inside the stack's directory, which only root enters.
+- An empty `pangolin_http_port` publishes no HTTP port, as an empty `pangolin_https_port` publishes no HTTPS one.
+
 ## 1.3.0 (2026-12-20)
 
 - Upgrading changes nothing on a running host until `pangolin_integration_api` is set: config.yml and the compose file

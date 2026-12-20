@@ -11,7 +11,8 @@ You set three values; the role writes the configuration, starts the stack and wa
 
 - Pinned, current images, tested together in CI on every change.
 - Let's Encrypt certificates, over HTTP or a DNS challenge.
-- Containers hardened: every capability dropped except the few each one needs, and `no-new-privileges`.
+- Containers hardened: Traefik and Pangolin run as an unprivileged user on read-only file systems, every capability
+  is dropped except the one Gerbil needs, and `no-new-privileges`.
 - The server secret kept out of the Compose file and readable by root only.
 - Deployed by [`zapotocnylubos.compose_app`](https://github.com/zapotocnylubos/ansible-role-compose-app), the same way as every other stack on the host: a dump of Pangolin's database before every change,
   a wait until every service is healthy, and a check that only Gerbil, the front door, publishes on every address.
@@ -36,7 +37,7 @@ Add the role and the collections it uses to your `requirements.yml`:
 roles:
   - name: zapotocnylubos.pangolin
     src: git+https://github.com/zapotocnylubos/ansible-role-pangolin.git
-    version: v1.3.0
+    version: v1.4.0
   - name: zapotocnylubos.compose_app
     src: git+https://github.com/zapotocnylubos/ansible-role-compose-app.git
     version: v1.0.0
@@ -102,6 +103,7 @@ The ones you are most likely to change. Every option, with its default, is in
 | `pangolin_flags`                        | invite-only sign-up           | Pangolin's `flags` section.                               |
 | `pangolin_raw_tcp_ports` / `_udp_ports` | `[]`                          | Ports for raw TCP and UDP resources.                      |
 | `pangolin_bind_address`                 | every address                 | Publish the ports on one address only.                    |
+| `pangolin_http_port`                    | `80`                          | The host port for HTTP; empty publishes none.             |
 | `pangolin_https_port`                   | `443`                         | The host port for HTTPS; empty publishes none.            |
 | `pangolin_network_ipam`                 | Docker's choice               | The network's address plan, as Compose's `ipam.config`.   |
 | `pangolin_acme_dns_provider`            | HTTP challenge                | A Traefik DNS provider, for wildcard certificates.        |
@@ -304,7 +306,9 @@ pangolin_traefik_config_overrides:
 
 and on the router, the route without names (or `names` for your domains), `backend: pangolin-gerbil-1:443` with
 `proxy_protocol: true`, and the network `pangolin` with `ipv4_address: 172.30.0.200`. Set the address plan when the
-network is first created: Docker cannot change it on a network in use, and the role refuses to try.
+network is first created: Docker cannot change it on a network in use, and the role refuses to try. A front that also
+takes port 80 reaches Traefik as `pangolin-gerbil-1:80`, with `pangolin_http_port: ""`; the HTTP challenge needs port
+80 to reach Traefik one way or the other.
 
 **Backends with self-signed certificates.** Traefik verifies HTTPS backends by default. To proxy to one that serves a
 self-signed certificate:
@@ -322,15 +326,37 @@ playbook. Rolling back is putting the previous pins back.
 
 A Pangolin upgrade migrates its database, which a rollback does not undo. So before every change of the running stack
 the role dumps the database volume to `/var/backups/compose-app/pangolin/`, keeping the newest three. To restore one,
-stop Pangolin, empty the volume and unpack the dump into it (as root, with the default project name):
+stop Pangolin, empty the volume and unpack the dump into it, handing its files to Pangolin's user, so a dump taken
+before 1.4 works too (as root, with the default project name):
 
 ```sh
 cd /srv/pangolin
 docker compose stop pangolin
 zstd -dc /var/backups/compose-app/pangolin/20261218T120000.000000000Z.zst \
-  | docker run --rm -i -v pangolin_pangolin:/data alpine sh -c 'find /data -mindepth 1 -delete && tar -x -C /data'
+  | docker run --rm -i -v pangolin_pangolin:/data alpine sh -c 'find /data -mindepth 1 -delete && tar -x -C /data && chown -R 1000:1000 /data'
 docker compose start pangolin
 ```
+
+Traefik and Pangolin run as uid 1000, and the volumes they write to, `pangolin`, `letsencrypt` and `traefik-plugins`,
+belong to it. A run that finds a file there of another owner, as on the upgrade from 1.3, which ran them as root, stops
+Traefik and Pangolin after its checks, takes the dump, hands the files over and starts them again, which takes as long
+as Pangolin needs to report healthy; Gerbil and its tunnels keep running. When such files turn up under Traefik and
+Pangolin already running as uid 1000, as after files copied in by hand, the deploy is forced to take the dump and hand
+them over, and that recreates Gerbil too, dropping the tunnels for a moment.
+
+Rolling back to 1.3 needs the files handed back to root first, since its Traefik and Pangolin run with no capability
+to read another user's files. As root, with the default project name, then apply the role at v1.3.0:
+
+```sh
+cd /srv/pangolin
+docker compose stop traefik pangolin
+for v in pangolin letsencrypt traefik-plugins; do
+  chown -R 0:0 "$(docker volume inspect --format '{{.Mountpoint}}' "pangolin_$v")"
+done
+```
+
+Upgrading again needs nothing more. Back on 1.3, a dump restores as above with `chown -R 0:0 /data` in place of
+`chown -R 1000:1000 /data`: 1.3's Pangolin, root without any capability, cannot write files of uid 1000.
 
 The dump is taken while Pangolin runs. For a copy you can rely on before a major upgrade, also take one with Pangolin
 stopped:
@@ -380,7 +406,18 @@ Pangolin found no database.
 - **Traefik shares Gerbil's network namespace**, as upstream does, so Gerbil publishes every port. Restart the stack with
   `docker compose up -d --force-recreate`, not `docker compose restart`: that restarts Traefik while Gerbil is still
   down, and Traefik stays stopped.
-- **Gerbil keeps only `NET_ADMIN`.** The role loads the `wireguard` kernel module on the host, so the container needs no
+- **A certificate whose DNS record came late** is retried only after a long while: Traefik does not soon retry an
+  HTTP challenge that failed. Once the record resolves, restart Traefik alone, which leaves Gerbil and the tunnels
+  running: `docker compose --project-directory /srv/pangolin restart traefik`.
+- **A change to Traefik's files recreates Traefik alone**: their hash is a label on it. Gerbil and the WireGuard tunnels
+  keep running. A changed secret, Pangolin's configuration or one of Traefik's, recreates the whole stack.
+- **Traefik and Pangolin run as uid 1000**, the node user of Pangolin's image; Traefik as the same user, since Pangolin
+  reads its `acme.json`, which Traefik keeps at mode 0600. Traefik binds 80 and 443 without `NET_BIND_SERVICE`: Docker
+  lets any process of a container's own network bind low ports. Pangolin's `logs` directory is in memory, so with
+  `app.save_logs` its log files last until the container stops or restarts; `docker compose logs` keeps them as usual.
+- **Gerbil runs as root, with only `NET_ADMIN`.** WireGuard and its firewall rules need that capability, which Docker
+  gives a non-root process only in its bounding set, and neither Gerbil nor `ip` and `iptables` in its image carry it as
+  a file capability. The role loads the `wireguard` kernel module on the host, so the container needs no
   `SYS_MODULE`. Set `pangolin_load_wireguard_module: false` if you manage that yourself.
 - **Traefik reads its routes with a token.** Without `traefik.config_token`, Pangolin serves that config, with every
   backend and header value, to anything that reaches its internal port. The role derives the token from the server
@@ -409,7 +446,12 @@ the same on every push, in two scenarios.
 - Pangolin refusing Traefik's config without the token, a `$` reaching Traefik's environment, HTTP redirecting to
   HTTPS, and the dashboard and the API answering through Traefik;
 - Pangolin's configuration readable by root only on the host;
-- a dump of the database before a change to the running stack.
+- Traefik and Pangolin running as uid 1000 on read-only file systems, their volumes theirs, Gerbil as root;
+- a change to Traefik's files recreating Traefik alone;
+- a dump of the database before a change to the running stack;
+- a file of root's in a volume of the running stack handed over, which recreates Gerbil too;
+- an empty WireGuard port refused, and an empty HTTP port publishing none while HTTPS still answers;
+- a volume of the stack's name that Compose did not make refused before anything changed.
 
 `managed` covers the role managing Pangolin, with the server and a site on one host: prepare makes a root API key the
 way the UI does, then:
@@ -422,7 +464,10 @@ way the UI does, then:
   the site's next run, and its resource serving again;
 - a resource the site no longer declares removed, while the other still serves;
 - a wrong key refused before anything changes;
-- idempotence.
+- idempotence;
+- the upgrade from a managed install of the last release, which ran Traefik and Pangolin as root: the database, the
+  certificates, the site and its resources kept, the files handed over, Gerbil not restarted; then the way back to it,
+  as above, and the upgrade again.
 
 ## License
 

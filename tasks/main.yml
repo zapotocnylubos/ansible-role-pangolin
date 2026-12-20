@@ -9,6 +9,32 @@
     fail_msg: pangolin_base_domain and pangolin_acme_email must be set, and pangolin_server_secret must have at least 8 characters.
     quiet: true
 
+# Traefik and Pangolin run as their user, and before 1.4 ran as root. A volume of the stack's name that Compose did not
+# make for it is someone else's: refused, never handed over.
+- name: Look for the stack's volumes
+  ansible.builtin.command: >-
+    docker volume inspect --format '{{ '{{' }}index .Labels "com.docker.compose.project"{{ '}}' }}'
+    {{ pangolin_project_name }}_{{ item }}
+  loop: "{{ _pangolin_volumes }}"
+  register: pangolin_volumes_found
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Refuse a volume that is not the stack's
+  vars:
+    foreign: >-
+      {{ pangolin_volumes_found.results | selectattr('rc', 'equalto', 0)
+         | rejectattr('stdout', 'equalto', pangolin_project_name) | map(attribute='item')
+         | map('regex_replace', '^', pangolin_project_name ~ '_') | list }}
+  ansible.builtin.assert:
+    that:
+      - foreign | length == 0
+    fail_msg: >-
+      The Docker volumes {{ foreign | join(', ') }} exist, but Compose did not make them for the stack
+      {{ pangolin_project_name }}. Rename or remove them first, or set pangolin_project_name.
+    quiet: true
+
 - name: Load the wireguard kernel module, now and at boot
   when: pangolin_load_wireguard_module
   community.general.modprobe:
@@ -31,27 +57,24 @@
   loop_control:
     label: "{{ item.path }}"
 
-# traefik.yml holds the config token, so only root reads it.
+# Readable by all, for Traefik's user, inside the stack's directory, which is root's alone: traefik.yml holds the config
+# token, which only Traefik reads, through its mount.
 - name: Write Traefik's configuration
   ansible.builtin.template:
-    src: "{{ item.name }}.j2"
-    dest: "{{ pangolin_dir }}/config/traefik/{{ item.name }}"
+    src: "{{ item }}.j2"
+    dest: "{{ pangolin_dir }}/config/traefik/{{ item }}"
     owner: root
     group: root
-    mode: "{{ item.mode }}"
+    mode: "0644"
   loop:
-    - name: traefik.yml
-      mode: "0600"
-    - name: dynamic_config.yml
-      mode: "0644"
-  loop_control:
-    label: "{{ item.name }}"
+    - traefik.yml
+    - dynamic_config.yml
   diff: false
-  register: pangolin_traefik_files
 
 # The compose_app role deploys the stack: Pangolin's configuration and Traefik's secrets as root-only files, a dump of
 # Pangolin's database before every change, the wait until every service is healthy, and the check that only Gerbil,
-# the stack's front door, publishes on every address. Changed Traefik files recreate the stack.
+# the stack's front door, publishes on every address. Changed Traefik files change a label on Traefik, which Compose
+# recreates alone; a changed secret recreates the stack.
 # Traefik's secrets sit beside Pangolin's configuration, under file names.
 - name: Check the names of Traefik's secrets
   ansible.builtin.assert:
@@ -93,9 +116,77 @@
       attached to it, remove the network, and apply again.
     quiet: true
 
+# With Compose's labels, so that Compose takes them as the stack's own; Docker makes a new volume root's, so the role
+# makes them and hands them over before the first start.
+- name: Make the volumes Traefik and Pangolin write to
+  ansible.builtin.command: >-
+    docker volume create --label com.docker.compose.project={{ pangolin_project_name }}
+    --label com.docker.compose.volume={{ item.item }} {{ pangolin_project_name }}_{{ item.item }}
+  loop: >-
+    {{ pangolin_volumes_found.results | rejectattr('rc', 'equalto', 0)
+       | selectattr('item', 'in', _pangolin_owned_volumes) | list }}
+  loop_control:
+    label: "{{ item.item }}"
+  changed_when: true
+
+- name: Find the volumes with files that are not Traefik's and Pangolin's user's
+  ansible.builtin.shell: |
+    set -eu
+    for volume in {{ _pangolin_owned_volumes | join(' ') }}; do
+      path=$(docker volume inspect --format '{{ '{{' }}.Mountpoint{{ '}}' }}' {{ pangolin_project_name }}_"$volume" 2> /dev/null) || continue
+      if [ -n "$(find "$path" \( ! -uid {{ _pangolin_uid }} -o ! -gid {{ _pangolin_uid }} \) -print -quit)" ]; then
+        echo "$path"
+      fi
+    done
+  register: pangolin_volumes_foreign
+  changed_when: false
+  check_mode: false
+
+- name: Read which of the stack's services run, and as whom
+  ansible.builtin.shell: >-
+    set -o pipefail;
+    docker ps --quiet --filter label=com.docker.compose.project={{ pangolin_project_name }}
+    | xargs -r docker inspect --format
+    '{{ '{{' }}index .Config.Labels "com.docker.compose.service"{{ '}}' }} {{ '{{' }}.Config.User{{ '}}' }}'
+  args:
+    executable: /bin/bash
+  register: pangolin_running
+  changed_when: false
+  check_mode: false
+
+# Files change owner with Traefik and Pangolin stopped, so nothing they write meanwhile stays root's; Gerbil and its
+# tunnels keep running. When they run, as on the upgrade, the dump handed to compose_app stops them and hands the files
+# over: compose_app runs it after its own checks, right before the deploy, so a refused run leaves them running. A run
+# that fails after the stop leaves them stopped with the files not yet theirs, or theirs with the deploy pending, which
+# the next run finishes here or through compose_app's pending deploy.
+- name: Note how the files are handed over
+  vars:
+    ours: "{{ pangolin_running.stdout_lines | select('match', '^(traefik|pangolin) ') | list }}"
+  ansible.builtin.set_fact:
+    pangolin_chown: >-
+      {{ ('chown -R ' ~ _pangolin_uid ~ ':' ~ _pangolin_uid ~ ' -- ' ~ (pangolin_volumes_foreign.stdout_lines | map('quote') | join(' ')))
+         if pangolin_volumes_foreign.stdout_lines | length > 0 else '' }}
+    pangolin_chown_in_dump: "{{ pangolin_volumes_foreign.stdout_lines | length > 0 and ours | length > 0 }}"
+    # Files of another owner under services that already run as their user: a deploy that changes nothing would take
+    # no dump, so it is forced, which recreates Gerbil too.
+    pangolin_chown_forced: >-
+      {{ pangolin_volumes_foreign.stdout_lines | length > 0 and ours | length > 0
+         and ours | reject('match', '^\S+ ' ~ _pangolin_uid ~ ':' ~ _pangolin_uid ~ '$') | list | length == 0 }}
+
+- name: Hand the volumes to Traefik's and Pangolin's user, which are not running
+  ansible.builtin.command: "{{ pangolin_chown }}"
+  when:
+    - pangolin_chown | length > 0
+    - not pangolin_chown_in_dump | bool
+  changed_when: true
+
 # Resolved here: values handed to another role are evaluated there, where role_path and template lookups would be its.
 - name: Render what the stack is deployed with
   ansible.builtin.set_fact:
+    # Traefik reads its files only at start: their hash, a label on Traefik, recreates it when they change.
+    _pangolin_traefik_hash: >-
+      {{ (lookup('ansible.builtin.template', 'traefik.yml.j2') ~ lookup('ansible.builtin.template', 'dynamic_config.yml.j2'))
+         | hash('sha256') }}
     pangolin_stack:
       name: "{{ pangolin_project_name }}"
       compose: "{{ role_path }}/templates/compose.yml.j2"
@@ -103,12 +194,16 @@
       secrets: >-
         {{ {'pangolin-config.yml': lookup('ansible.builtin.template', 'config.yml.j2')}
            | combine(pangolin_traefik_secrets) }}
-      # docker cp, not exec: it reads a stopped or crash-looping container too, so a broken config can be fixed.
-      dump: docker cp "$(docker compose ps --all --quiet pangolin)":/app/config/db/. -
+      # docker cp, not exec: it reads a stopped or crash-looping container too, so a broken config can be fixed. When
+      # the running services' files change owner, it stops them first and hands the files over after (above).
+      dump: >-
+        {% if pangolin_chown_in_dump | bool %}docker compose stop traefik pangolin > /dev/null 2>&1;{% endif %}
+        docker cp "$(docker compose ps --all --quiet pangolin)":/app/config/db/.
+        -{% if pangolin_chown_in_dump | bool %}; {{ pangolin_chown }}{% endif %}
       public:
         - gerbil
       wait_timeout: "{{ pangolin_wait_timeout }}"
-      recreate: "{{ 'always' if pangolin_traefik_files is changed else 'auto' }}"
+      recreate: "{{ 'always' if pangolin_chown_forced | bool else 'auto' }}"
   no_log: true
 
 - name: Deploy the stack
@@ -118,7 +213,6 @@
   vars:
     compose_app_stack: "{{ pangolin_stack }}"
 
-# Before 1.1 the secrets were in the stack's directory.
 - name: Remember the address plan deployed
   ansible.builtin.copy:
     content: "{{ pangolin_network_ipam | to_json }}\n"
@@ -127,6 +221,7 @@
     group: root
     mode: "0644"
 
+# Before 1.1 the secrets were in the stack's directory.
 - name: Remove the secrets' old directory
   ansible.builtin.file:
     path: "{{ pangolin_dir }}/secrets"
