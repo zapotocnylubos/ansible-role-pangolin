@@ -135,3 +135,11 @@
 - name: Manage the organization, its sites and their resources
   when: pangolin_integration_api | bool and pangolin_api_key | length > 0
   ansible.builtin.include_tasks: manage.yml
+
+# On purpose before the first key exists, which is made in the UI; otherwise a lost variable, so it is said.
+- name: Say that nothing is managed without a key
+  when: pangolin_integration_api | bool and pangolin_api_key | length == 0
+  ansible.builtin.debug:
+    msg: >-
+      The integration API is on but pangolin_api_key is empty, so the organization, sites and resources are left as
+      they are. Make a root key under Server Admin > API Keys and set it to manage them.

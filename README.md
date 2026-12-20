@@ -138,7 +138,7 @@ makes it so, and Git has the history.
 | --- | --- | --- |
 | The organization | `pangolin_org_id` | creates it when missing |
 | Sites | `pangolin_site: true` on a host | makes each, with a Newt ID and secret derived from `pangolin_site_secret`, so neither is stored; removes every other site |
-| Public resources | `pangolin_site_resources` on the site's host | applies them as a blueprint whenever they differ from Pangolin's, a change made in the UI included; removes every other public resource |
+| HTTP resources | `pangolin_site_resources` on the site's host | applies them as a blueprint when the declaration changes, or when Pangolin's name, domain, sign-in or targets differ from it, as after a change in the UI; removes every other HTTP resource |
 | Newt | the same host, with `tasks_from: site` | runs it, with the derived ID and secret, on the Docker networks of the containers it reaches |
 
 **The one click: a root API key.** Pangolin makes API keys only in its UI. Under **Server Admin > API Keys**, create
@@ -193,19 +193,27 @@ pangolin_site_resources:
         tasks_from: site
 ```
 
-Each resource takes the fields of a blueprint's
-[`public-resources`](https://docs.pangolin.net/manage/blueprints); the role adds each target's `site`.
+Each resource is an HTTP resource with the fields of a blueprint's
+[`public-resources`](https://docs.pangolin.net/manage/blueprints); the role adds each target's `site`. Raw TCP and UDP
+resources are not the role's: it neither declares nor removes them.
 
 **Pangolin's sign-in is on unless a resource turns it off.** A blueprint without `auth` makes a resource anyone reaches;
 the role sends `sso-enabled: true` for every resource that does not say otherwise.
 
-**What the role removes.** A blueprint creates and updates, never removes, so the role removes every site and public
-resource of the organization the inventory does not declare. An inventory declaring none, while the organization has
-some, is refused: that is more likely a lost variable file than a decision. A site whose Newt ID is not the derived
-one, made by hand or before `pangolin_site_secret` changed, is made again, and its resources' targets with it.
+**The organization is the inventory's.** Pointing `pangolin_org_id` at an organization that already has sites or HTTP
+resources adopts it: whatever the inventory does not declare is removed, sites included, on the first run. Run
+`--check` first; it lists what would go. A blueprint creates and updates, never removes, which is why the role removes
+those itself. An inventory declaring no site or no resource, while the organization has some, is refused: that is
+more likely a lost variable file than a decision. A site whose Newt ID is not the derived one, made by hand or before
+`pangolin_site_secret` changed, is made again, and its resources' targets with it.
 
-**The integration API** listens on the host's loopback (`pangolin_integration_port`, 3003) and nowhere else: Traefik
-routes nothing to it.
+**What is compared.** A run applies the resources when their declaration differs from the one it last applied, which
+it remembers in `/srv/pangolin/.resources-applied`, or when the name, domain, sign-in or targets Pangolin lists differ
+from it. A change in the UI to anything else, such as a target's method, stays until the declaration next changes.
+
+**The integration API** is published on the host's loopback only (`pangolin_integration_port`, 3003), and Traefik
+routes nothing to it. Containers on the stack's network reach it too, as they reach Pangolin itself; every call needs
+the key.
 
 ## Recipes
 
@@ -394,6 +402,8 @@ CI runs the same on every push, including Molecule against a real Docker on the 
 - a resource with Pangolin's sign-in off reaching a stub app through the tunnel, and one declared without `auth`
   asking for the sign-in;
 - the sign-in turned on in the UI turned off again, and a site made by hand removed;
+- the declared site made again by hand with another Newt ID, made once more with the derived one, and its resource
+  serving again;
 - a resource the site no longer declares removed, while the other still serves;
 - a wrong key refused before anything changes;
 - idempotence.

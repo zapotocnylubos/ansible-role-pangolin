@@ -11,17 +11,19 @@
     # Traefik's own, as the staging CA's cannot be issued for example.test.
     curl: curl --silent --show-error --insecure --max-time 10
   tasks:
-    - name: Read the site
+    - name: Read the site, until Newt is connected
       ansible.builtin.uri:
         url: "{{ api }}/org/molecule/site/site"
         headers: "{{ auth }}"
       register: verify_site
+      until: verify_site.json.data.online | default(false) | bool
+      retries: 15
+      delay: 2
 
-    - name: The server made it with the Newt ID the site derived, and Newt is connected
+    - name: The server made it with the Newt ID the site derived
       ansible.builtin.assert:
         that:
           - verify_site.json.data.newtId == (pangolin_site_secret ~ ':newt-id:site') | hash('sha256') | truncate(15, True, '')
-          - verify_site.json.data.online | bool
         fail_msg: "{{ verify_site.json.data | to_json }}"
         quiet: true
 
@@ -92,6 +94,54 @@
           - (verify_after_drift.results[1].json.data.resources | selectattr('niceId', 'equalto', 'notify') | first).sso == 0
           - verify_after_drift.results[0].json.data.sites | map(attribute='niceId') | list == ['site']
         quiet: true
+
+    # --- A declared site made by hand with another Newt ID is made again -------------------------------------------------
+    - name: Remove the site by hand
+      ansible.builtin.uri:
+        url: "{{ api }}/site/{{ verify_site.json.data.siteId }}"
+        method: DELETE
+        headers: "{{ auth }}"
+
+    - name: Make it again by hand, with a Newt ID of its own
+      ansible.builtin.uri:
+        url: "{{ api }}/org/molecule/site"
+        method: PUT
+        headers: "{{ auth }}"
+        body_format: json
+        body:
+          name: site
+          niceId: site
+          type: newt
+          newtId: handmadeaaaaaaa
+          secret: 0123456789abcdef0123456789abcdef0123456789abcdef
+        status_code: [200, 201]
+
+    - name: Apply the role over it
+      ansible.builtin.include_role:
+        name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+
+    - name: Read the site made again, until Newt is back
+      ansible.builtin.uri:
+        url: "{{ api }}/org/molecule/site/site"
+        headers: "{{ auth }}"
+      register: verify_remade
+      until: verify_remade.json.data.online | default(false) | bool
+      retries: 30
+      delay: 2
+
+    - name: It has the derived Newt ID again
+      ansible.builtin.assert:
+        that:
+          - verify_remade.json.data.newtId == verify_site.json.data.newtId
+        quiet: true
+
+    - name: Its resource serves again through it
+      ansible.builtin.command: "{{ curl }} --resolve notify.example.test:443:127.0.0.1 https://notify.example.test/"
+      register: verify_remade_notify
+      until: "'Host: notify.example.test' in verify_remade_notify.stdout"
+      retries: 30
+      delay: 2
+      changed_when: false
 
     # --- A resource the site no longer declares is removed --------------------------------------------------------------
     - name: Declare only notify on the site

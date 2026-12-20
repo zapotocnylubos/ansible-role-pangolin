@@ -82,11 +82,13 @@
           actionIds: "{{ prepare_actions.stdout_lines | map('regex_replace', '^.*= \"([A-Za-z]+)\"$', '\\1') | unique | list }}"
         validate_certs: false
 
+    # As the user Molecule runs as, whose inventory reads it on the controller.
     - name: Keep the key for converge
       ansible.builtin.copy:
         content: "{{ prepare_key.json.data.apiKeyId }}.{{ prepare_key.json.data.apiKey }}"
         dest: "{{ molecule_key_file }}"
         mode: "0600"
+      become: false
 
     # The app the site's resources reach, with a stack and network of its own; it answers with the request it got.
     - name: Start the stub app

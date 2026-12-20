@@ -11,7 +11,7 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Pangolin's, Gerbil's and Traefik's images, pinned in defaults/main.yml",
+      "description": "Pangolin's, Gerbil's, Traefik's and Newt's images, pinned in defaults/main.yml",
       "managerFilePatterns": [
         "/^defaults/main\\.yml$/"
       ],
@@ -60,11 +60,12 @@
   ],
   "packageRules": [
     {
-      "description": "Pangolin, Gerbil and Badger are one project; test their updates together",
+      "description": "Pangolin, Gerbil, Badger and Newt are one project; test their updates together",
       "matchPackageNames": [
         "fosrl/pangolin",
         "fosrl/gerbil",
-        "fosrl/badger"
+        "fosrl/badger",
+        "fosrl/newt"
       ],
       "groupName": "Pangolin"
     },

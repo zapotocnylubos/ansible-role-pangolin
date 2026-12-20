@@ -73,6 +73,9 @@ _pangolin_resources: >-
   {%-   endfor -%}
   {%- endfor -%}
   {{ resources }}
+# The declaration as last applied is remembered by this hash, so a change of a field Pangolin's list does not show (a
+# target's method, a header) is applied too.
+_pangolin_resources_hash: "{{ _pangolin_resources | to_json(sort_keys=True) | hash('sha256') }}"
 
 _pangolin_raw_entrypoints: >-
   {%- set eps = {} -%}

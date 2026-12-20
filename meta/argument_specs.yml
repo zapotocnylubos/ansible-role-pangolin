@@ -202,11 +202,9 @@ argument_specs:
         description: The site's name in Pangolin, lowercase letters, digits and dashes.
       pangolin_site_endpoint:
         type: str
-        required: true
         description: The server's URL, https://<pangolin_dashboard_domain>.
       pangolin_site_secret:
         type: str
-        required: true
         no_log: true
         description: The secret the site's Newt ID and secret are derived from, the server's. In Vault.
       pangolin_site_resources:

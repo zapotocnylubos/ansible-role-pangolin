@@ -5,6 +5,7 @@
 - name: Check the site's settings
   ansible.builtin.assert:
     that:
+      - pangolin_site | bool
       - pangolin_site_name is match('^[a-z0-9][a-z0-9-]*$')
       - pangolin_site_endpoint is match('^https?://[^/\s]+$')
       - pangolin_site_secret | length >= 16
@@ -15,7 +16,8 @@
       - pangolin_site_networks | map(attribute='name') | intersect([pangolin_site_project_name, 'default']) | length == 0
       - pangolin_site_extra_hosts is mapping
     fail_msg: >-
-      pangolin_site_name is lowercase letters, digits and dashes; pangolin_site_endpoint the server's URL,
+      pangolin_site is true, as the server makes a site only for such a host; pangolin_site_name is lowercase letters,
+      digits and dashes; pangolin_site_endpoint the server's URL,
       https://<pangolin_dashboard_domain>; pangolin_site_secret at least 16 characters, the server's; each of
       pangolin_site_networks a name, given once, other than the site's own and default.
     quiet: true
@@ -31,10 +33,23 @@
   check_mode: false
   when: pangolin_site_networks | length > 0
 
+# In check mode the stacks deployed earlier in the same run do not exist yet, so it says so and checks nothing more.
+- name: Note whether they exist
+  ansible.builtin.set_fact:
+    pangolin_site_networks_missing: >-
+      {{ pangolin_site_networks_found is not skipped and pangolin_site_networks_found.rc != 0 }}
+
+- name: Report the networks missing in check mode
+  when: ansible_check_mode and pangolin_site_networks_missing | bool
+  ansible.builtin.debug:
+    msg: "Some of {{ pangolin_site_networks | map(attribute='name') | join(', ') }} do not exist yet; Newt joins them once they do."
+  changed_when: true
+
 - name: Refuse to start without them
+  when: not ansible_check_mode
   ansible.builtin.assert:
     that:
-      - pangolin_site_networks_found is skipped or pangolin_site_networks_found.rc == 0
+      - not pangolin_site_networks_missing | bool
     fail_msg: >-
       Some of {{ pangolin_site_networks | map(attribute='name') | join(', ') }} do not exist yet:
       {{ pangolin_site_networks_found.stderr | default('') }}. Deploy the stacks they belong to first.
@@ -62,6 +77,7 @@
   no_log: true
 
 - name: Deploy the site
+  when: not pangolin_site_networks_missing | bool
   ansible.builtin.include_role:
     name: zapotocnylubos.compose_app
     tasks_from: deploy

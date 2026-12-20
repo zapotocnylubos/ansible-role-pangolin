@@ -1,29 +1,32 @@
 ---
-# The organization, its sites and their resources, through the integration API on the host's loopback: read what is
-# there, plan the difference from the inventory, then make it, or in check mode report it. Every call carries the
-# root key, so none is logged; a failed one is reported by name and Pangolin's message.
+# The organization, its sites and their HTTP resources, through the integration API on the host's loopback: read what
+# is there, plan the difference from the inventory, then make it, or in check mode report it. Every call carries the
+# root key, so none is logged; a failed one is reported by name and Pangolin's message, never the key.
 - name: Check what the role manages Pangolin with
   vars:
     site_names: "{{ _pangolin_sites | map(attribute='name') | list }}"
-    resource_keys: "{{ _pangolin_sites | map(attribute='resources') | map('list') | flatten }}"
+    resource_keys: "{{ _pangolin_sites | map(attribute='resources') | map('list') | flatten | list }}"
     resources: "{{ _pangolin_resources.values() | list }}"
+    targets: "{{ resources | map(attribute='targets', default=[]) | flatten | list }}"
   ansible.builtin.assert:
     that:
       - pangolin_api_key is match('^[^.\s]+\.[^.\s]+$')
       - pangolin_org_id is match('^[a-z0-9][a-z0-9-]*$')
-      - pangolin_site_secret | length >= 16
+      - site_names | length == 0 or pangolin_site_secret | length >= 16
       - site_names | reject('match', '^[a-z0-9][a-z0-9-]*$') | list | length == 0
-      - site_names | unique | length == site_names | length
+      - site_names | unique | list | length == site_names | length
       - resource_keys | reject('match', '^[a-z0-9][a-z0-9-]*$') | list | length == 0
-      - resource_keys | unique | length == resource_keys | length
+      - resource_keys | unique | list | length == resource_keys | length
       - resources | rejectattr('full-domain', 'defined') | list | length == 0
-      - resources | map(attribute='full-domain') | unique | length == resources | length
-      - resources | map(attribute='targets', default=[]) | flatten | rejectattr('hostname', 'defined') | list | length == 0
-      - resources | map(attribute='targets', default=[]) | flatten | rejectattr('port', 'defined') | list | length == 0
+      - resources | map(attribute='full-domain') | map('lower') | unique | list | length == resources | length
+      - resources | map(attribute='protocol', default='http') | reject('equalto', 'http') | list | length == 0
+      - targets | rejectattr('hostname', 'defined') | list | length == 0
+      - targets | rejectattr('port', 'defined') | list | length == 0
     fail_msg: >-
-      pangolin_api_key is <id>.<secret>, pangolin_org_id lowercase letters, digits and dashes, pangolin_site_secret at
-      least 16 characters; sites have names of that kind, each once; resource keys are of that kind, each once across
-      every site, with a full-domain each, given once, and targets with a hostname and a port.
+      pangolin_api_key is <id>.<secret>; pangolin_org_id lowercase letters, digits and dashes; pangolin_site_secret at
+      least 16 characters when a host has pangolin_site; in pangolin_site_resources, keys of lowercase letters, digits
+      and dashes, each once across every site, each an HTTP resource with a full-domain, given once, and targets with a
+      hostname and a port.
     quiet: true
 
 - name: Manage Pangolin through its integration API
@@ -34,218 +37,253 @@
       timeout: 30
       status_code: [200, 201, 400, 401, 403, 404, 409, 500]
   block:
-    # --- Read ---------------------------------------------------------------------------------------------------------
+    # In check mode on a host where the API is not published yet, a fresh one or one where this run would turn it on,
+    # there is nothing to read: the plan is made on the run that publishes it.
     - name: Wait for the integration API
       ansible.builtin.uri:
         url: "{{ _pangolin_api }}/orgs"
       register: pangolin_api_orgs
-      until: pangolin_api_orgs.status is defined and pangolin_api_orgs.status in [200, 401, 403]
-      retries: 30
+      until: pangolin_api_orgs.status | default(-1) in [200, 401, 403]
+      retries: "{{ 0 if ansible_check_mode else 30 }}"
       delay: 2
+      failed_when: false
       check_mode: false
       no_log: true
 
-    - name: Refuse a key the API does not take
-      ansible.builtin.assert:
-        that:
-          - pangolin_api_orgs.status == 200
-        fail_msg: >-
-          The integration API answered {{ pangolin_api_orgs.status }}
-          ({{ pangolin_api_orgs.json.message | default('') }}): pangolin_api_key must be a root key with every
-          permission, made under Server Admin > API Keys.
-        quiet: true
-
-    - name: Note whether the organization exists
-      ansible.builtin.set_fact:
-        pangolin_org_missing: "{{ pangolin_org_id not in pangolin_api_orgs.json.data.orgs | map(attribute='orgId') }}"
-
-    - name: Read the sites
-      ansible.builtin.uri:
-        url: "{{ _pangolin_api }}/org/{{ pangolin_org_id }}/sites?pageSize=1000&page=1"
-      register: pangolin_api_sites
-      check_mode: false
-      no_log: true
-      when: not pangolin_org_missing | bool
-
-    - name: Read each declared site's Newt ID
-      ansible.builtin.uri:
-        url: "{{ _pangolin_api }}/org/{{ pangolin_org_id }}/site/{{ item.name }}"
-      loop: >-
-        {{ _pangolin_sites
-           | selectattr('name', 'in', pangolin_api_sites.json.data.sites | default([]) | map(attribute='niceId')) | list }}
-      loop_control:
-        label: "{{ item.name }}"
-      register: pangolin_api_site_details
-      check_mode: false
-      no_log: true
-
-    - name: Read the public resources
-      ansible.builtin.uri:
-        url: "{{ _pangolin_api }}/org/{{ pangolin_org_id }}/public-resources?pageSize=1000&page=1"
-      register: pangolin_api_resources
-      check_mode: false
-      no_log: true
-      when: not pangolin_org_missing | bool
-
-    # --- Plan ---------------------------------------------------------------------------------------------------------
-    # A site whose Newt ID is not the one derived was made by hand, or before pangolin_site_secret changed: its Newt
-    # cannot log in, so it is made again. Its resources' targets go with it, and the blueprint puts them back.
-    # Resources are compared as Pangolin lists them: name, domain, whether its sign-in is on, and each target's site,
-    # host and port.
-    - name: Plan the changes
-      vars:
-        sites: "{{ pangolin_api_sites.json.data.sites | default([]) }}"
-        stale: >-
-          {{ pangolin_api_site_details.results | default([]) | selectattr('json', 'defined')
-             | rejectattr('json.data.newtId', 'in', _pangolin_sites | map(attribute='newt_id'))
-             | map(attribute='item.name') | list }}
-        resources: "{{ pangolin_api_resources.json.data.resources | default([]) }}"
-        have: >-
-          {%- set out = {} -%}
-          {%- for r in resources -%}
-          {%-   set _ = out.update({r.niceId: {
-                  'name': r.name, 'domain': r.fullDomain, 'sso': r.sso | bool,
-                  'targets': r.targets | map(attribute='siteNiceId')
-                             | zip(r.targets | map(attribute='ip'), r.targets | map(attribute='port'))
-                             | map('join', ':') | sort | list}}) -%}
-          {%- endfor -%}
-          {{ out }}
-        want: >-
-          {%- set out = {} -%}
-          {%- for key, r in _pangolin_resources.items() -%}
-          {%-   set targets = r.targets | default([]) -%}
-          {%-   set _ = out.update({key: {
-                  'name': r.name | default(key), 'domain': r['full-domain'],
-                  'sso': (r.auth | default({}))['sso-enabled'] | default(true) | bool,
-                  'targets': targets | map(attribute='site')
-                             | zip(targets | map(attribute='hostname'), targets | map(attribute='port'))
-                             | map('join', ':') | sort | list}}) -%}
-          {%- endfor -%}
-          {{ out }}
-      ansible.builtin.set_fact:
-        pangolin_sites_to_remove: >-
-          {{ sites | selectattr('niceId', 'in', stale) | list
-             + sites | rejectattr('niceId', 'in', _pangolin_sites | map(attribute='name')) | list }}
-        pangolin_sites_to_make: >-
-          {{ _pangolin_sites | rejectattr('name', 'in', sites | map(attribute='niceId') | difference(stale)) | list }}
-        pangolin_resources_differ: >-
-          {%- set ns = namespace(differ=false) -%}
-          {%- for key, value in want.items() -%}
-          {%-   if have.get(key) != value -%}{%- set ns.differ = true -%}{%- endif -%}
-          {%- endfor -%}
-          {{ ns.differ }}
-        pangolin_resources_to_remove: "{{ resources | rejectattr('niceId', 'in', _pangolin_resources) | list }}"
-
-    - name: Refuse to remove every site, or every resource, when none is declared
-      ansible.builtin.assert:
-        that:
-          - _pangolin_sites | length > 0 or pangolin_sites_to_remove | length == 0
-          - _pangolin_resources | length > 0 or pangolin_resources_to_remove | length == 0
-        fail_msg: >-
-          No host of {{ pangolin_sites_group }} declares a site (pangolin_site: true), or none of them a resource, while
-          the organization has some. That is more likely a lost inventory than a decision; remove them by hand if it is
-          one.
-        quiet: true
-
-    - name: Report what would change
-      when: ansible_check_mode
+    - name: Report that the API is not up yet
+      when: ansible_check_mode and pangolin_api_orgs.status | default(-1) not in [200, 401, 403]
       ansible.builtin.debug:
-        msg:
-          organization: "{{ 'create ' ~ pangolin_org_id if pangolin_org_missing | bool else 'as it is' }}"
-          sites to make: "{{ pangolin_sites_to_make | map(attribute='name') | list }}"
-          sites to remove: "{{ pangolin_sites_to_remove | map(attribute='niceId') | list }}"
-          resources: "{{ 'apply' if pangolin_resources_differ | bool else 'as declared' }}"
-          resources to remove: "{{ pangolin_resources_to_remove | map(attribute='niceId') | list }}"
-      changed_when: >-
-        pangolin_org_missing | bool or pangolin_sites_to_make | length > 0 or pangolin_sites_to_remove | length > 0
-        or pangolin_resources_differ | bool or pangolin_resources_to_remove | length > 0
+        msg: The integration API is not published yet; the organization, sites and resources are managed once it is.
+      changed_when: true
 
-    # --- Make ---------------------------------------------------------------------------------------------------------
-    - name: Make the changes
-      when: not ansible_check_mode
+    - name: Refuse an API that does not answer, or a key it does not take
+      when: not ansible_check_mode or pangolin_api_orgs.status | default(-1) in [200, 401, 403]
+      ansible.builtin.assert:
+        that:
+          - pangolin_api_orgs.status | default(-1) == 200
+        fail_msg: >-
+          The integration API at {{ _pangolin_api }} answered {{ pangolin_api_orgs.status | default('nothing') }}
+          ({{ pangolin_api_orgs.json.message | default(pangolin_api_orgs.msg | default('')) }}): pangolin_api_key must be
+          a root key with every permission, made under Server Admin > API Keys.
+        quiet: true
+
+    - name: Manage what the API lists
+      when: pangolin_api_orgs.status | default(-1) == 200
       block:
-        - name: Create the organization
-          when: pangolin_org_missing | bool
-          ansible.builtin.uri:
-            url: "{{ _pangolin_api }}/org"
-            method: PUT
-            body_format: json
-            body:
-              orgId: "{{ pangolin_org_id }}"
-              name: "{{ pangolin_org_name }}"
-              subnet: "{{ pangolin_org_subnet }}"
-              utilitySubnet: "{{ pangolin_org_utility_subnet }}"
-          register: pangolin_api_org_made
-          changed_when: true
-          failed_when: pangolin_api_org_made.status not in [200, 201]
-          no_log: true
+        # --- Read -----------------------------------------------------------------------------------------------------
+        - name: Note whether the organization exists
+          ansible.builtin.set_fact:
+            pangolin_org_missing: "{{ pangolin_org_id not in pangolin_api_orgs.json.data.orgs | map(attribute='orgId') | list }}"
 
-        - name: Remove the sites not declared, and those made with another Newt ID
+        - name: Read the sites and public resources
           ansible.builtin.uri:
-            url: "{{ _pangolin_api }}/site/{{ item.siteId }}"
-            method: DELETE
-          loop: "{{ pangolin_sites_to_remove }}"
-          loop_control:
-            label: "{{ item.niceId }}"
-          register: pangolin_api_sites_removed
-          changed_when: true
-          failed_when: pangolin_api_sites_removed.status not in [200, 201, 404]
+            url: "{{ _pangolin_api }}/org/{{ pangolin_org_id }}/{{ item }}?pageSize=1000&page=1"
+          loop:
+            - sites
+            - public-resources
+          register: pangolin_api_lists
+          check_mode: false
           no_log: true
+          when: not pangolin_org_missing | bool
 
-        - name: Make the declared sites
+        - name: Note them
+          ansible.builtin.set_fact:
+            pangolin_existing_sites: "{{ pangolin_api_lists.results[0].json.data.sites | default([]) }}"
+            pangolin_existing_resources: "{{ pangolin_api_lists.results[1].json.data.resources | default([]) }}"
+
+        - name: Refuse lists Pangolin did not give
+          ansible.builtin.assert:
+            that:
+              - pangolin_org_missing | bool or pangolin_api_lists.results | map(attribute='status') | list == [200, 200]
+            fail_msg: >-
+              Reading {{ pangolin_org_id }}'s sites and resources answered
+              {{ pangolin_api_lists.results | map(attribute='status', default='nothing') | list }}.
+            quiet: true
+
+        - name: Read each declared site's Newt ID
           ansible.builtin.uri:
-            url: "{{ _pangolin_api }}/org/{{ pangolin_org_id }}/site"
-            method: PUT
-            body_format: json
-            body:
-              name: "{{ item.name }}"
-              niceId: "{{ item.name }}"
-              type: newt
-              newtId: "{{ item.newt_id }}"
-              secret: "{{ item.newt_secret }}"
-          loop: "{{ pangolin_sites_to_make }}"
+            url: "{{ _pangolin_api }}/org/{{ pangolin_org_id }}/site/{{ item.name }}"
+          loop: "{{ _pangolin_sites | selectattr('name', 'in', pangolin_existing_sites | map(attribute='niceId') | list) | list }}"
           loop_control:
             label: "{{ item.name }}"
-          register: pangolin_api_sites_made
-          changed_when: true
-          failed_when: pangolin_api_sites_made.status not in [200, 201]
+          register: pangolin_api_site_details
+          check_mode: false
+          failed_when: pangolin_api_site_details.status != 200
           no_log: true
 
-        # A blueprint creates and updates, never removes: those not declared are removed after it.
-        - name: Apply the declared resources
-          when: >-
-            _pangolin_resources | length > 0 and
-            (pangolin_resources_differ | bool or pangolin_sites_to_make | length > 0)
-          ansible.builtin.uri:
-            url: "{{ _pangolin_api }}/org/{{ pangolin_org_id }}/blueprint"
-            method: PUT
-            body_format: json
-            body:
-              blueprint: "{{ {'public-resources': _pangolin_resources} | to_json | b64encode }}"
-          register: pangolin_api_blueprint
-          changed_when: true
-          failed_when: pangolin_api_blueprint.status not in [200, 201]
-          no_log: true
+        - name: Read when the resources were last applied
+          ansible.builtin.slurp:
+            src: "{{ pangolin_dir }}/.resources-applied"
+          register: pangolin_resources_applied
+          failed_when: false
 
-        - name: Remove the resources not declared
-          ansible.builtin.uri:
-            url: "{{ _pangolin_api }}/public-resource/{{ item.resourceId }}"
-            method: DELETE
-          loop: "{{ pangolin_resources_to_remove }}"
-          loop_control:
-            label: "{{ item.niceId }} ({{ item.fullDomain }})"
-          register: pangolin_api_resources_removed
-          changed_when: true
-          failed_when: pangolin_api_resources_removed.status not in [200, 201, 404]
-          no_log: true
-
-      # no_log hides why a call failed; this says which one and what Pangolin answered, without the key.
-      rescue:
-        - name: Say which change Pangolin refused
+        # --- Plan -----------------------------------------------------------------------------------------------------
+        # A site whose Newt ID is not the one derived was made by hand, or before pangolin_site_secret changed: its Newt
+        # cannot log in, so it is made again, and the blueprint puts its resources' targets back. Resources are applied
+        # when a field Pangolin lists differs from the declaration, as after a change in the UI, or when the declaration
+        # differs from the one last applied. Only HTTP resources are the role's: raw TCP and UDP ones are left alone.
+        - name: Plan the changes
           vars:
-            failed: "{{ ansible_failed_result.results | default([ansible_failed_result]) | selectattr('failed', 'defined')
-                        | selectattr('failed') | list | first | default(ansible_failed_result) }}"
-          ansible.builtin.fail:
-            msg: >-
-              {{ ansible_failed_task.name }}: Pangolin answered {{ failed.status | default('nothing') }}
-              ({{ failed.json.message | default(failed.msg | default('')) }}).
+            derived_ids: "{{ _pangolin_sites | map(attribute='newt_id') | list }}"
+            declared_names: "{{ _pangolin_sites | map(attribute='name') | list }}"
+            existing_names: "{{ pangolin_existing_sites | map(attribute='niceId') | list }}"
+            stale: >-
+              {{ pangolin_api_site_details.results | default([]) | selectattr('json', 'defined')
+                 | rejectattr('json.data.newtId', 'in', derived_ids) | map(attribute='item.name') | list }}
+            http_resources: "{{ pangolin_existing_resources | selectattr('mode', 'equalto', 'http') | list }}"
+            have: >-
+              {%- set out = {} -%}
+              {%- for r in http_resources -%}
+              {%-   set _ = out.update({r.niceId: {
+                      'name': r.name, 'domain': r.fullDomain | lower, 'sso': r.sso | bool,
+                      'targets': r.targets | map(attribute='siteNiceId') | list
+                                 | zip(r.targets | map(attribute='ip') | list, r.targets | map(attribute='port') | list)
+                                 | map('join', ':') | sort | list}}) -%}
+              {%- endfor -%}
+              {{ out }}
+            want: >-
+              {%- set out = {} -%}
+              {%- for key, r in _pangolin_resources.items() -%}
+              {%-   set targets = r.targets | default([]) -%}
+              {%-   set _ = out.update({key: {
+                      'name': r.name, 'domain': r['full-domain'] | lower, 'sso': r.auth['sso-enabled'] | bool,
+                      'targets': targets | map(attribute='site') | list
+                                 | zip(targets | map(attribute='hostname') | list, targets | map(attribute='port') | list)
+                                 | map('join', ':') | sort | list}}) -%}
+              {%- endfor -%}
+              {{ out }}
+          ansible.builtin.set_fact:
+            pangolin_sites_to_remove: >-
+              {{ pangolin_existing_sites | selectattr('niceId', 'in', stale) | list
+                 + pangolin_existing_sites | rejectattr('niceId', 'in', declared_names) | list }}
+            pangolin_sites_to_make: "{{ declared_names | reject('in', existing_names | difference(stale)) | list }}"
+            pangolin_resources_differ: >-
+              {%- set ns = namespace(differ=false) -%}
+              {%- for key, value in want.items() -%}
+              {%-   if have.get(key) != value -%}{%- set ns.differ = true -%}{%- endif -%}
+              {%- endfor -%}
+              {{ ns.differ or (pangolin_resources_applied.content | default('') | b64decode) != _pangolin_resources_hash }}
+            pangolin_resources_to_remove: "{{ http_resources | rejectattr('niceId', 'in', _pangolin_resources) | list }}"
+
+        - name: Refuse to remove every site, or every resource, when none is declared
+          ansible.builtin.assert:
+            that:
+              - _pangolin_sites | length > 0 or pangolin_sites_to_remove | length == 0
+              - _pangolin_resources | length > 0 or pangolin_resources_to_remove | length == 0
+            fail_msg: >-
+              No host of {{ pangolin_sites_group }} declares a site (pangolin_site: true), or none of them a resource,
+              while the organization has some. That is more likely a lost inventory than a decision; remove them by
+              hand if it is one.
+            quiet: true
+
+        - name: Report what would change
+          when: ansible_check_mode
+          ansible.builtin.debug:
+            msg:
+              organization: "{{ 'create ' ~ pangolin_org_id if pangolin_org_missing | bool else 'as it is' }}"
+              sites to make: "{{ pangolin_sites_to_make }}"
+              sites to remove: "{{ pangolin_sites_to_remove | map(attribute='niceId') | list }}"
+              resources: "{{ 'apply' if pangolin_resources_differ | bool and _pangolin_resources else 'as declared' }}"
+              resources to remove: "{{ pangolin_resources_to_remove | map(attribute='niceId') | list }}"
+          changed_when: >-
+            pangolin_org_missing | bool or pangolin_sites_to_make | length > 0 or pangolin_sites_to_remove | length > 0
+            or (pangolin_resources_differ | bool and _pangolin_resources | length > 0)
+            or pangolin_resources_to_remove | length > 0
+
+        # --- Make -----------------------------------------------------------------------------------------------------
+        - name: Make the changes
+          when: not ansible_check_mode
+          block:
+            - name: Create the organization
+              when: pangolin_org_missing | bool
+              ansible.builtin.uri:
+                url: "{{ _pangolin_api }}/org"
+                method: PUT
+                body_format: json
+                body:
+                  orgId: "{{ pangolin_org_id }}"
+                  name: "{{ pangolin_org_name }}"
+                  subnet: "{{ pangolin_org_subnet }}"
+                  utilitySubnet: "{{ pangolin_org_utility_subnet }}"
+              register: pangolin_api_org_made
+              changed_when: true
+              failed_when: pangolin_api_org_made.status not in [200, 201]
+              no_log: true
+
+            # Before the blueprint, so a resource renamed under the same domain does not meet its old self.
+            - name: Remove the HTTP resources not declared
+              ansible.builtin.uri:
+                url: "{{ _pangolin_api }}/public-resource/{{ item.resourceId }}"
+                method: DELETE
+              loop: "{{ pangolin_resources_to_remove }}"
+              loop_control:
+                label: "{{ item.niceId }} ({{ item.fullDomain }})"
+              register: pangolin_api_resources_removed
+              changed_when: true
+              failed_when: pangolin_api_resources_removed.status not in [200, 201, 404]
+              no_log: true
+
+            - name: Remove the sites not declared, and those made with another Newt ID
+              ansible.builtin.uri:
+                url: "{{ _pangolin_api }}/site/{{ item.siteId }}"
+                method: DELETE
+              loop: "{{ pangolin_sites_to_remove }}"
+              loop_control:
+                label: "{{ item.niceId }}"
+              register: pangolin_api_sites_removed
+              changed_when: true
+              failed_when: pangolin_api_sites_removed.status not in [200, 201, 404]
+              no_log: true
+
+            - name: Make the declared sites
+              ansible.builtin.uri:
+                url: "{{ _pangolin_api }}/org/{{ pangolin_org_id }}/site"
+                method: PUT
+                body_format: json
+                body:
+                  name: "{{ item.name }}"
+                  niceId: "{{ item.name }}"
+                  type: newt
+                  newtId: "{{ item.newt_id }}"
+                  secret: "{{ item.newt_secret }}"
+              loop: "{{ _pangolin_sites | selectattr('name', 'in', pangolin_sites_to_make) | list }}"
+              loop_control:
+                label: "{{ item.name }}"
+              register: pangolin_api_sites_made
+              changed_when: true
+              failed_when: pangolin_api_sites_made.status not in [200, 201]
+              no_log: true
+
+            # A blueprint creates and updates, never removes: those not declared went above.
+            - name: Apply the declared resources
+              when: >-
+                _pangolin_resources | length > 0 and
+                (pangolin_resources_differ | bool or pangolin_sites_to_make | length > 0)
+              ansible.builtin.uri:
+                url: "{{ _pangolin_api }}/org/{{ pangolin_org_id }}/blueprint"
+                method: PUT
+                body_format: json
+                body:
+                  blueprint: "{{ {'public-resources': _pangolin_resources} | to_json | b64encode }}"
+              register: pangolin_api_blueprint
+              changed_when: true
+              failed_when: pangolin_api_blueprint.status not in [200, 201]
+              no_log: true
+
+            - name: Remember the resources applied
+              ansible.builtin.copy:
+                content: "{{ _pangolin_resources_hash }}"
+                dest: "{{ pangolin_dir }}/.resources-applied"
+                mode: "0644"
+
+          # no_log hides why a call failed; this says which one and what Pangolin answered, without the key.
+          rescue:
+            - name: Say which change Pangolin refused
+              vars:
+                failed: >-
+                  {{ ansible_failed_result.results | default([ansible_failed_result]) | selectattr('failed', 'defined')
+                     | selectattr('failed') | list | first | default(ansible_failed_result) }}
+              ansible.builtin.fail:
+                msg: >-
+                  {{ ansible_failed_task.name }}: Pangolin answered {{ failed.status | default('nothing') }}
+                  ({{ failed.json.message | default(failed.msg | default('')) }}).
