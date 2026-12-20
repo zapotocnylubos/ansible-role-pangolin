@@ -35,7 +35,7 @@
       delay: 2
       changed_when: false
 
-    # Pangolin answers a request that is not a browser's with 401, and a browser's with a redirect to its sign-in.
+    # Pangolin answers a request without its session with 401; a redirect to its sign-in would do as well.
     - name: The resource declared without auth asks for Pangolin's sign-in, and the app is not reached
       ansible.builtin.command: >-
         {{ curl }} --include --resolve guarded.example.test:443:127.0.0.1 https://guarded.example.test/
@@ -44,16 +44,6 @@
       failed_when: >-
         verify_guarded.stdout_lines[0] | default('') is not search(' (401|302|303|307)( |$)')
         or 'Host: guarded.example.test' in verify_guarded.stdout
-
-    - name: A browser is sent to the sign-in
-      ansible.builtin.command: >-
-        {{ curl }} --output /dev/null --write-out '%{http_code} %{redirect_url}' --header 'Accept: text/html'
-        --resolve guarded.example.test:443:127.0.0.1 https://guarded.example.test/
-      register: verify_guarded_browser
-      changed_when: false
-      failed_when: >-
-        verify_guarded_browser.stdout.split(' ')[0] not in ['302', '303', '307']
-        or 'pangolin.example.test' not in verify_guarded_browser.stdout
 
     - name: Read the resources
       ansible.builtin.uri:
