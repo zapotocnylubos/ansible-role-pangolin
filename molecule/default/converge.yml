@@ -1,24 +1,10 @@
 ---
 - name: Converge
-  hosts: all
+  hosts: proxy
   become: true
   gather_facts: false
-  vars:
-    pangolin_base_domain: example.test
-    pangolin_server_secret: molecule-secret-not-for-production-0123456789
-    pangolin_acme_email: admin@example.test
-    pangolin_acme_ca_server: https://acme-staging-v02.api.letsencrypt.org/directory
-    # Non-default tunnel ports prove each is published to the port Gerbil really listens on.
-    pangolin_wireguard_port: 51830
-    pangolin_clients_port: 21830
-    pangolin_raw_tcp_ports:
-      - 1602
-    # A string, as from -e or an INI inventory, which config.yml must still get as a boolean.
-    pangolin_telemetry: "false"
-    # Compose must pass a $ through, not substitute it.
-    pangolin_traefik_environment:
-      MOLECULE_DOLLAR: user:$apr1$abc
   tasks:
+    # molecule_role names another checkout of the role, such as the last release for the upgrade test.
     - name: Apply the role
       ansible.builtin.include_role:
-        name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        name: "{{ molecule_role | default(lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY')) }}"

@@ -50,5 +50,8 @@ jobs:
       - name: Show the stacks' logs
         if: failure()
         run: |
-          sudo docker compose --project-directory /srv/pangolin logs --no-color || true
-          sudo docker compose --project-directory /srv/pangolin-site logs --no-color || true
+          for host in $(docker ps --all --quiet --filter name=pangolin-test-); do
+            for dir in /srv/pangolin /srv/pangolin-site; do
+              docker exec "$host" docker compose --project-directory "$dir" logs --no-color || true
+            done
+          done

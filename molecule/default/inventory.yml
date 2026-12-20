@@ -1,5 +1,33 @@
 ---
 all:
-  hosts:
-    instance:
-      ansible_connection: local
+  vars:
+    molecule_network: pangolin-test
+    molecule_subnet: 10.89.94.0/24
+  children:
+    hosts_under_test:
+      vars:
+        # On the group, not on all: the implicit localhost that delegated tasks run on must stay local.
+        ansible_connection: community.docker.docker
+        ansible_host: "{{ container_name }}"
+        # Docker Hub limits anonymous pulls per address, which shared runners exhaust; Google mirrors it without a limit.
+        docker_daemon:
+          registry-mirrors:
+            - https://mirror.gcr.io
+        pangolin_base_domain: example.test
+        pangolin_server_secret: molecule-secret-not-for-production-0123456789
+        pangolin_acme_email: admin@example.test
+        pangolin_acme_ca_server: https://acme-staging-v02.api.letsencrypt.org/directory
+        # Non-default tunnel ports prove each is published to the port Gerbil really listens on.
+        pangolin_wireguard_port: 51830
+        pangolin_clients_port: 21830
+        pangolin_raw_tcp_ports:
+          - 1602
+        # A string, as from -e or an INI inventory, which config.yml must still get as a boolean.
+        pangolin_telemetry: "false"
+        # Compose must pass a $ through, not substitute it.
+        pangolin_traefik_environment:
+          MOLECULE_DOLLAR: user:$apr1$abc
+      hosts:
+        proxy:
+          container_name: pangolin-test-host
+          container_ip: 10.89.94.10

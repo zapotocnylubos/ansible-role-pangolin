@@ -1,47 +1,61 @@
 ---
 all:
   vars:
-    ansible_connection: local
-    pangolin_site_secret: molecule-site-secret-not-for-production
-    molecule_key_file: /tmp/molecule-pangolin-api-key
-  hosts:
-    server:
-      pangolin_base_domain: example.test
-      pangolin_server_secret: molecule-secret-not-for-production-0123456789
-      pangolin_acme_email: admin@example.test
-      pangolin_acme_ca_server: https://acme-staging-v02.api.letsencrypt.org/directory
-      pangolin_integration_api: true
-      # Made by prepare, the way the UI makes one.
-      pangolin_api_key: "{{ lookup('ansible.builtin.file', molecule_key_file, errors='ignore') | default('', true) }}"
-      pangolin_org_id: molecule
-      pangolin_org_name: Molecule
-    site:
-      pangolin_site: true
-      # Pangolin's API on the stack's network, which the test's self-signed certificate would otherwise stand between.
-      pangolin_site_endpoint: http://pangolin:3000
-      # Gerbil's tunnel endpoint, the dashboard's name, is the runner itself.
-      pangolin_site_extra_hosts:
-        pangolin.example.test: host-gateway
-      pangolin_site_networks:
-        - name: pangolin
-        - name: molecule-apps
-      pangolin_site_resources:
-        # The app has its own sign-in, so Pangolin's is off.
-        notify:
-          name: Notify
-          protocol: http
-          full-domain: notify.example.test
-          auth:
-            sso-enabled: false
-          targets:
-            - hostname: molecule-app
-              port: 80
-              method: http
-        # No auth given: Pangolin's sign-in stays on.
-        guarded:
-          protocol: http
-          full-domain: guarded.example.test
-          targets:
-            - hostname: molecule-app
-              port: 80
-              method: http
+    molecule_network: pangolin-test-managed
+    molecule_subnet: 10.89.93.0/24
+    molecule_key_file: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/pangolin-api-key"
+  children:
+    hosts_under_test:
+      vars:
+        # On the group, not on all: the implicit localhost that delegated tasks run on must stay local.
+        ansible_connection: community.docker.docker
+        ansible_host: "{{ container_name }}"
+        # One host for both: the server and a site of its own.
+        container_name: pangolin-test-managed
+        container_ip: 10.89.93.10
+        # Docker Hub limits anonymous pulls per address, which shared runners exhaust; Google mirrors it without a limit.
+        docker_daemon:
+          registry-mirrors:
+            - https://mirror.gcr.io
+        pangolin_site_secret: molecule-site-secret-not-for-production
+      hosts:
+        server:
+          pangolin_base_domain: example.test
+          pangolin_server_secret: molecule-secret-not-for-production-0123456789
+          pangolin_acme_email: admin@example.test
+          pangolin_acme_ca_server: https://acme-staging-v02.api.letsencrypt.org/directory
+          pangolin_integration_api: true
+          # Made by prepare, the way the UI makes one, and kept on the controller.
+          pangolin_api_key: "{{ lookup('ansible.builtin.file', molecule_key_file, errors='ignore') | default('', true) }}"
+          pangolin_org_id: molecule
+          pangolin_org_name: Molecule
+        site:
+          pangolin_site: true
+          # Pangolin's API on the stack's network, which the test's self-signed certificate would otherwise stand between.
+          pangolin_site_endpoint: http://pangolin:3000
+          # Gerbil's tunnel endpoint, the dashboard's name, is the host itself.
+          pangolin_site_extra_hosts:
+            pangolin.example.test: host-gateway
+          pangolin_site_networks:
+            - name: pangolin
+            - name: molecule-apps
+          pangolin_site_resources:
+            # The app has its own sign-in, so Pangolin's is off.
+            notify:
+              name: Notify
+              protocol: http
+              full-domain: notify.example.test
+              auth:
+                sso-enabled: false
+              targets:
+                - hostname: molecule-app
+                  port: 80
+                  method: http
+            # No auth given: Pangolin's sign-in stays on.
+            guarded:
+              protocol: http
+              full-domain: guarded.example.test
+              targets:
+                - hostname: molecule-app
+                  port: 80
+                  method: http

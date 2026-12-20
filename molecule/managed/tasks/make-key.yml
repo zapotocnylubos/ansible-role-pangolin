@@ -1,0 +1,72 @@
+---
+# A root API key, made the way the UI makes one: the server admin set with the setup token Pangolin printed, a login, a
+# key, and every action Pangolin knows given to it. Kept on the controller, where the inventory reads it.
+- name: Read the setup token Pangolin printed
+  ansible.builtin.command: docker compose --project-directory /srv/pangolin logs pangolin
+  register: make_key_log
+  until: "'Token:' in make_key_log.stdout"
+  retries: 30
+  delay: 2
+  changed_when: false
+
+- name: Make the server admin with it
+  ansible.builtin.uri:
+    url: "{{ make_key_api }}/auth/set-server-admin"
+    method: PUT
+    headers: "{{ make_key_csrf }}"
+    body_format: json
+    body:
+      email: admin@example.test
+      password: Molecule-Password-0123!
+      setupToken: "{{ make_key_log.stdout | regex_search('Token: (\\S+)', '\\1') | first }}"
+    validate_certs: false
+
+- name: Log in as the admin
+  ansible.builtin.uri:
+    url: "{{ make_key_api }}/auth/login"
+    method: POST
+    headers: "{{ make_key_csrf }}"
+    body_format: json
+    body:
+      email: admin@example.test
+      password: Molecule-Password-0123!
+    validate_certs: false
+  register: make_key_login
+
+- name: Make a root API key
+  ansible.builtin.uri:
+    url: "{{ make_key_api }}/api-key"
+    method: PUT
+    headers: "{{ make_key_csrf | combine({'Cookie': make_key_login.cookies_string}) }}"
+    body_format: json
+    body:
+      name: ansible
+    validate_certs: false
+    status_code: [200, 201]
+  register: make_key_key
+
+# The UI's "every permission" is every action Pangolin knows, which its server code lists.
+- name: List every action
+  ansible.builtin.command: >-
+    docker compose --project-directory /srv/pangolin exec -T pangolin
+    grep -aoE 'ActionsEnum[0-9]*\["[A-Za-z]+"\] = "[A-Za-z]+"' /app/dist/server.mjs
+  register: make_key_actions
+  changed_when: false
+
+- name: Give the key every action
+  ansible.builtin.uri:
+    url: "{{ make_key_api }}/api-key/{{ make_key_key.json.data.apiKeyId }}/actions"
+    method: POST
+    headers: "{{ make_key_csrf | combine({'Cookie': make_key_login.cookies_string}) }}"
+    body_format: json
+    body:
+      actionIds: "{{ make_key_actions.stdout_lines | map('regex_replace', '^.*= \"([A-Za-z]+)\"$', '\\1') | unique | list }}"
+    validate_certs: false
+
+- name: Keep the key for converge
+  delegate_to: localhost
+  become: false
+  ansible.builtin.copy:
+    content: "{{ make_key_key.json.data.apiKeyId }}.{{ make_key_key.json.data.apiKey }}"
+    dest: "{{ molecule_key_file }}"
+    mode: "0600"

@@ -392,15 +392,27 @@ Pangolin found no database.
 ## Development
 
 ```sh
-bin/setup                   # the pinned tools in .venv, and the collections
+bin/setup                   # the pinned tools in .venv, and the collections and roles
 .venv/bin/yamllint .
 .venv/bin/ansible-lint
-.venv/bin/molecule test     # runs the role against this machine: use a throwaway VM
+.venv/bin/molecule test --all   # needs Docker
 ```
 
-CI runs the same on every push, including Molecule against a real Docker on the runner, in two scenarios.
+Molecule boots Debian 13 containers with systemd and Docker inside, loads WireGuard from the machine's own kernel
+modules, applies the role in check mode, for real, again to see it change nothing, and in check mode once more. CI runs
+the same on every push, in two scenarios.
 
-`managed` covers the role managing Pangolin: prepare makes a root API key the way the UI does, then:
+`default` tests:
+
+- every service healthy, the Badger plugin loaded, Gerbil short of no capability and listening on the tunnel ports it
+  publishes;
+- Pangolin refusing Traefik's config without the token, a `$` reaching Traefik's environment, HTTP redirecting to
+  HTTPS, and the dashboard and the API answering through Traefik;
+- Pangolin's configuration readable by root only on the host;
+- a dump of the database before a change to the running stack.
+
+`managed` covers the role managing Pangolin, with the server and a site on one host: prepare makes a root API key the
+way the UI does, then:
 - check mode on a server with no organization yet, and again once converged;
 - the organization, and a site made with the Newt ID its host derives, whose Newt connects;
 - a resource with Pangolin's sign-in off reaching a stub app through the tunnel, and one declared without `auth`

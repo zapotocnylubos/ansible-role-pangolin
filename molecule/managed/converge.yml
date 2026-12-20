@@ -1,4 +1,5 @@
 ---
+# molecule_role names another checkout of the role, such as the last release for the upgrade test.
 - name: Converge the server, which makes the organization, the site and its resources
   hosts: server
   become: true
@@ -6,7 +7,7 @@
   tasks:
     - name: Apply the role
       ansible.builtin.include_role:
-        name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        name: "{{ molecule_role | default(lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY')) }}"
 
 - name: Converge the site, whose Newt connects to the server
   hosts: site
@@ -15,5 +16,5 @@
   tasks:
     - name: Apply the role's site
       ansible.builtin.include_role:
-        name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        name: "{{ molecule_role | default(lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY')) }}"
         tasks_from: site

@@ -56,6 +56,18 @@
       ],
       "depNameTemplate": "zapotocnylubos/ansible-role-compose-app",
       "datasourceTemplate": "github-tags"
+    },
+    {
+      "customType": "regex",
+      "description": "The docker role the tests install Docker with, in requirements.yml",
+      "managerFilePatterns": [
+        "/^requirements\\.yml$/"
+      ],
+      "matchStrings": [
+        "src: git\\+https://github\\.com/zapotocnylubos/ansible-role-docker\\.git\\n\\s+version: (?<currentValue>v[0-9.]+)"
+      ],
+      "depNameTemplate": "zapotocnylubos/ansible-role-docker",
+      "datasourceTemplate": "github-tags"
     }
   ],
   "packageRules": [
