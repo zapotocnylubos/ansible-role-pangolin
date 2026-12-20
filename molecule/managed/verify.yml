@@ -121,6 +121,44 @@
       ansible.builtin.include_role:
         name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
 
+# Removing the site ended Newt's tunnel, and Newt stays idle: the site's next run, as a playbook's next play, starts it
+# again.
+- name: Verify the site brings Newt back
+  hosts: site
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Read when Newt started
+      ansible.builtin.command: docker inspect --format '{{ '{{' }}.State.StartedAt{{ '}}' }}' pangolin-site-proxy-1
+      register: verify_newt_started
+      changed_when: false
+
+    - name: Apply the role's site
+      ansible.builtin.include_role:
+        name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+        tasks_from: site
+
+    - name: Read when Newt started, again
+      ansible.builtin.command: docker inspect --format '{{ '{{' }}.State.StartedAt{{ '}}' }}' pangolin-site-proxy-1
+      register: verify_newt_restarted
+      changed_when: false
+
+    - name: Newt was started again
+      ansible.builtin.assert:
+        that:
+          - verify_newt_restarted.stdout != verify_newt_started.stdout
+        quiet: true
+
+- name: Verify the rest
+  hosts: server
+  become: true
+  gather_facts: false
+  vars:
+    api: http://127.0.0.1:3003/v1
+    auth:
+      Authorization: "Bearer {{ pangolin_api_key }}"
+    curl: curl --silent --show-error --insecure --max-time 10
+  tasks:
     - name: Read the site made again, until Newt is back
       ansible.builtin.uri:
         url: "{{ api }}/org/molecule/site/site"

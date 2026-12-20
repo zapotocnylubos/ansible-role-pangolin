@@ -207,6 +207,10 @@ those itself. An inventory declaring no site or no resource, while the organizat
 more likely a lost variable file than a decision. A site whose Newt ID is not the derived one, made by hand or before
 `pangolin_site_secret` changed, is made again, and its resources' targets with it.
 
+**The server before its sites.** When the server removes a site, to make it again with the derived Newt ID, its Newt
+stays running but idle. A site's run recreates Newt when it holds no tunnel, so the playbook applies the server first,
+as in the example above, and the sites after.
+
 **What is compared.** A run applies the resources when their declaration differs from the one it last applied, which
 it remembers in `/srv/pangolin/.resources-applied`, or when the name, domain, sign-in or targets Pangolin lists differ
 from it. A change in the UI to anything else, such as a target's method, stays until the declaration next changes.
@@ -402,8 +406,8 @@ CI runs the same on every push, including Molecule against a real Docker on the 
 - a resource with Pangolin's sign-in off reaching a stub app through the tunnel, and one declared without `auth`
   asking for the sign-in;
 - the sign-in turned on in the UI turned off again, and a site made by hand removed;
-- the declared site made again by hand with another Newt ID, made once more with the derived one, and its resource
-  serving again;
+- the declared site made again by hand with another Newt ID, made once more with the derived one, Newt started again by
+  the site's next run, and its resource serving again;
 - a resource the site no longer declares removed, while the other still serves;
 - a wrong key refused before anything changes;
 - idempotence.

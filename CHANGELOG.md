@@ -14,7 +14,8 @@
 - Resources are created with Pangolin's sign-in on unless they turn it off: a blueprint without `auth` would leave it
   off.
 - `tasks_from: site` runs Newt on a site's host: as nobody, read-only, its ID and secret in a Compose secret, on the
-  Docker networks of the containers it reaches, healthy once its tunnel is up.
+  Docker networks of the containers it reaches, healthy once its tunnel is up. Newt stays idle once the server ends its
+  tunnel, as when the server makes its site again, so a site's run recreates it when it holds no tunnel.
 - The integration API is published on the host's loopback only.
 - Molecule's `managed` scenario makes a root key as the UI does, then a site whose Newt tunnels a resource to a stub
   app, and checks drift in the UI undone, a site made by hand removed, the declared site made again with the derived

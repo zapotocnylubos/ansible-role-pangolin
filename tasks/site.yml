@@ -63,6 +63,16 @@
     group: root
     mode: "0750"
 
+# Newt stays running but idle once the server ends its tunnel, as when the server makes the site again, and only a new
+# start logs it in again. Without its health file it holds no tunnel, so it is recreated.
+- name: Look for Newt's tunnel
+  ansible.builtin.command: >-
+    docker compose --project-name {{ pangolin_site_project_name | quote }} exec -T proxy test -f /tmp/healthy
+  register: pangolin_site_tunnel
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
 # Resolved here: values handed to another role are evaluated there, where role_path would be its.
 - name: Render what the site is deployed with
   ansible.builtin.set_fact:
@@ -74,6 +84,7 @@
         newt.json: "{{ {'id': _pangolin_newt_id, 'secret': _pangolin_newt_secret, 'endpoint': pangolin_site_endpoint} | to_json }}"
       # Healthy once Newt holds its tunnel to the server.
       wait_timeout: "{{ pangolin_wait_timeout }}"
+      recreate: "{{ 'auto' if pangolin_site_tunnel.rc == 0 else 'always' }}"
   no_log: true
 
 - name: Deploy the site
