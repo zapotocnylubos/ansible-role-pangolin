@@ -10,7 +10,12 @@ _pangolin_owned_volumes:
 # Every volume of the stack; Gerbil's stays root's.
 _pangolin_volumes: "{{ _pangolin_owned_volumes + ['gerbil'] }}"
 
-_pangolin_dashboard_url: "https://{{ pangolin_dashboard_domain }}"
+# The dashboard's address as people use it: with the port they reach unless that is 443, or empty for a front on 443.
+# It is in every link Pangolin makes (sign-in redirects, emails) and the one origin its API takes.
+_pangolin_https_port_suffix: >-
+  {{ '' if pangolin_public_https_port in ['', none] or pangolin_public_https_port | string == '443'
+     else ':' ~ pangolin_public_https_port }}
+_pangolin_dashboard_url: "https://{{ pangolin_dashboard_domain }}{{ _pangolin_https_port_suffix }}"
 # Without it Pangolin serves the Traefik config, every backend and header value, to anything that reaches its internal port.
 _pangolin_traefik_config_token: >-
   {{ pangolin_traefik_config_token if pangolin_traefik_config_token else

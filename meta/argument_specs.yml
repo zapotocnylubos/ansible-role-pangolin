@@ -82,7 +82,14 @@ argument_specs:
         description: The host port for HTTP; empty publishes none, for a front that reaches Traefik over the network.
       pangolin_https_port:
         type: raw
-        description: The host port for HTTPS; empty publishes none, for a front that reaches Traefik over the network.
+        description: >-
+          The host port for HTTPS; empty publishes none, for a front that reaches Traefik over the network on 443.
+      pangolin_public_https_port:
+        type: raw
+        default: 443
+        description: >-
+          The HTTPS port people reach the dashboard on, carried by its links, its API's allowed origin and its HTTP
+          redirect unless it is 443 or empty. Set it to pangolin_https_port when people reach that other port directly.
       pangolin_wireguard_port:
         type: int
         description: The UDP port Newt sites connect to.
@@ -202,7 +209,7 @@ argument_specs:
         description: The site's name in Pangolin, lowercase letters, digits and dashes.
       pangolin_site_endpoint:
         type: str
-        description: The server's URL, https://<pangolin_dashboard_domain>.
+        description: The server's URL, https://<pangolin_dashboard_domain>, with :<pangolin_public_https_port> when that is not 443.
       pangolin_site_secret:
         type: str
         no_log: true

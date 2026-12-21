@@ -34,6 +34,18 @@
     },
     {
       "customType": "regex",
+      "description": "The test's Pebble, Let's Encrypt's test CA, and its DNS test server",
+      "managerFilePatterns": [
+        "/^molecule/default/inventory\\.yml$/"
+      ],
+      "matchStrings": [
+        "molecule_pebble_version: (?<currentValue>[0-9.]+)"
+      ],
+      "depNameTemplate": "ghcr.io/letsencrypt/pebble",
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
       "description": "The release the README tells people to install",
       "managerFilePatterns": [
         "/^README\\.md$/"

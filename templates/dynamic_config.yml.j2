@@ -8,6 +8,9 @@ http:
     redirect-to-https:
       redirectScheme:
         scheme: https
+{% if _pangolin_https_port_suffix %}
+        port: "{{ pangolin_public_https_port }}"
+{% endif %}
 
   routers:
     main-app-router-redirect:

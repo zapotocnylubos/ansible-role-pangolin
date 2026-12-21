@@ -1,13 +1,23 @@
 ---
-# A root API key, made the way the UI makes one: the server admin set with the setup token Pangolin printed, a login, a
-# key, and every action Pangolin knows given to it. Kept on the controller, where the inventory reads it.
-- name: Read the setup token Pangolin printed
-  ansible.builtin.command: docker compose --project-directory /srv/pangolin logs pangolin
+# A root API key, made the way the UI makes one: the server admin set with the setup token Pangolin printed, read with
+# the README's command as written, a login, a key, and every action Pangolin knows given to it. Kept on the controller,
+# where the inventory reads it.
+- name: Take the README's command for the setup token
+  vars:
+    make_key_readme: >-
+      {{ lookup('ansible.builtin.file', lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') ~ '/README.md') }}
+    make_key_pattern: (?s)setup token is in Pangolin's log:\s+```sh\n(.*?)\n```
+  ansible.builtin.set_fact:
+    make_key_command: "{{ make_key_readme | regex_search(make_key_pattern, '\\1') | default([''], true) | first }}"
+
+- name: Read the setup token with it  # noqa: command-instead-of-shell (the README's, as written)
+  ansible.builtin.shell: "{{ make_key_command }}"
   register: make_key_log
-  until: "'Token:' in make_key_log.stdout"
+  until: "make_key_log.stdout is search('Token: \\S+')"
   retries: 30
   delay: 2
   changed_when: false
+  failed_when: "make_key_command == '' or make_key_log.stdout is not search('Token: \\S+')"
 
 - name: Make the server admin with it
   ansible.builtin.uri:

@@ -37,7 +37,7 @@ Add the role and the collections it uses to your `requirements.yml`:
 roles:
   - name: zapotocnylubos.pangolin
     src: git+https://github.com/zapotocnylubos/ansible-role-pangolin.git
-    version: v1.4.0
+    version: v1.5.0
   - name: zapotocnylubos.compose_app
     src: git+https://github.com/zapotocnylubos/ansible-role-compose-app.git
     version: v1.0.0
@@ -104,7 +104,8 @@ The ones you are most likely to change. Every option, with its default, is in
 | `pangolin_raw_tcp_ports` / `_udp_ports` | `[]`                          | Ports for raw TCP and UDP resources.                      |
 | `pangolin_bind_address`                 | every address                 | Publish the ports on one address only.                    |
 | `pangolin_http_port`                    | `80`                          | The host port for HTTP; empty publishes none.             |
-| `pangolin_https_port`                   | `443`                         | The host port for HTTPS; empty publishes none.            |
+| `pangolin_https_port`                   | `443`                         | The host port for HTTPS; empty publishes none, for a front on 443. |
+| `pangolin_public_https_port`            | `443`                         | The HTTPS port people reach the dashboard on: set it to `pangolin_https_port` when people reach that other port directly. Another port than 443 is part of the dashboard's address, in its links, its API's allowed origin and its HTTP redirect; people reach it, and each resource, at `https://<name>:<port>`, and a resource's own HTTP redirect, Pangolin's, still goes to 443. |
 | `pangolin_network_ipam`                 | Docker's choice               | The network's address plan, as Compose's `ipam.config`.   |
 | `pangolin_acme_dns_provider`            | HTTP challenge                | A Traefik DNS provider, for wildcard certificates.        |
 | `pangolin_config_overrides`             | `{}`                          | Anything else for `config.yml`, merged in.                |
@@ -123,7 +124,7 @@ On a site's host, with `tasks_from: site`:
 | --------------------------------------- | ----------------------------- | --------------------------------------------------------- |
 | `pangolin_site`                         | `false`                       | This host is a site; the server makes it.                 |
 | `pangolin_site_name`                    | the inventory name            | Its name in Pangolin.                                     |
-| `pangolin_site_endpoint`                | required                      | The server's URL, `https://<pangolin_dashboard_domain>`.  |
+| `pangolin_site_endpoint`                | required                      | The server's URL, `https://<pangolin_dashboard_domain>`, with `:<pangolin_public_https_port>` when that is not 443. |
 | `pangolin_site_resources`               | `{}`                          | The public resources it serves, as a blueprint's `public-resources`. |
 | `pangolin_site_networks`                | `[]`                          | The Docker networks of the containers they reach.         |
 | `pangolin_site_extra_hosts`             | `{}`                          | Extra host names for Newt, `{name: address}`.             |
@@ -439,35 +440,49 @@ Molecule boots Debian 13 containers with systemd and Docker inside, loads WireGu
 modules, applies the role in check mode, for real, again to see it change nothing, and in check mode once more. CI runs
 the same on every push, in two scenarios.
 
-`default` tests:
+`default` tests, with [Pebble](https://github.com/letsencrypt/pebble), Let's Encrypt's test CA, beside the host:
 
 - every service healthy, the Badger plugin loaded, Gerbil short of no capability and listening on the tunnel ports it
   publishes;
 - Pangolin refusing Traefik's config without the token, a `$` reaching Traefik's environment, HTTP redirecting to
   HTTPS, and the dashboard and the API answering through Traefik;
+- the dashboard's certificate issued over the HTTP challenge and trusted without `--insecure`, then renewed by Traefik
+  from a short-lived profile and still served;
+- the first run as above: the dashboard asking for the initial setup, the README's command printing the setup token,
+  the server admin made with it, and the dashboard signed in;
 - Pangolin's configuration readable by root only on the host;
 - Traefik and Pangolin running as uid 1000 on read-only file systems, their volumes theirs, Gerbil as root;
+- the README's `restart traefik`, which leaves Gerbil running while HTTPS answers again;
 - a change to Traefik's files recreating Traefik alone;
 - a dump of the database before a change to the running stack;
 - a file of root's in a volume of the running stack handed over, which recreates Gerbil too;
-- an empty WireGuard port refused, and an empty HTTP port publishing none while HTTPS still answers;
+- the README's restore, run as written on the newest dump: a later change to the database gone, Pangolin healthy;
+- an empty WireGuard port and a public HTTPS port out of range refused, and an empty HTTP port publishing none while
+  HTTPS still answers;
+- HTTPS on port 8443 with `pangolin_public_https_port: 8443`: the HTTP redirect, the API's allowed origin and a password reset link carrying the port, and the
+  link's page answering;
+- HTTPS on 8443 reached on 443 through a forward, with the default public port: the same, carrying no port;
+- every service past five health checks, each passed, none restarted or out of memory;
 - a volume of the stack's name that Compose did not make refused before anything changed.
 
 `managed` covers the role managing Pangolin, with the server and a site on one host: prepare makes a root API key the
-way the UI does, then:
+way the UI does, with the setup token from the README's command, then:
 - check mode on a server with no organization yet, and again once converged;
 - the organization, and a site made with the Newt ID its host derives, whose Newt connects;
 - a resource with Pangolin's sign-in off reaching a stub app through the tunnel, and one declared without `auth`
   asking for the sign-in;
+- a browser on that resource: sent to the dashboard's sign-in page, signed in, sent back and let through to the app;
 - the sign-in turned on in the UI turned off again, and a site made by hand removed;
 - the declared site made again by hand with another Newt ID, made once more with the derived one, Newt started again by
   the site's next run, and its resource serving again;
+- a raw TCP resource made by hand on the raw TCP port, reached through the tunnel, and left alone by the role;
 - a resource the site no longer declares removed, while the other still serves;
 - a wrong key refused before anything changes;
 - idempotence;
 - the upgrade from a managed install of the last release, which ran Traefik and Pangolin as root: the database, the
   certificates, the site and its resources kept, the files handed over, Gerbil not restarted; then the way back to it,
-  as above, and the upgrade again.
+  as above, and the upgrade again;
+- every service, Newt's too, past five health checks, each passed, none restarted or out of memory.
 
 ## License
 

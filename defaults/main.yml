@@ -45,6 +45,10 @@ pangolin_config_overrides: {}
 pangolin_bind_address: ""
 pangolin_http_port: 80
 pangolin_https_port: 443
+# The HTTPS port people reach the dashboard on, which its links, its API's allowed origin and its HTTP redirect carry
+# unless it is 443. Set it to pangolin_https_port when that is another port people reach directly, such as 8443; leave
+# it at 443 behind a front or a router that people reach on 443.
+pangolin_public_https_port: 443
 pangolin_wireguard_port: 51820
 pangolin_clients_port: 21820
 # Ports for raw TCP and UDP resources; each gets a Traefik entry point tcp-<port> or udp-<port>.

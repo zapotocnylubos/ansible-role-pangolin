@@ -3,6 +3,15 @@ all:
   vars:
     molecule_network: pangolin-test
     molecule_subnet: 10.89.94.0/24
+    # Beside the host: Pebble, Let's Encrypt's test CA, which validates the HTTP challenge on the host's port 80, and
+    # its DNS test server, which answers every name with the host's address.
+    molecule_pebble: pangolin-test-pebble
+    molecule_pebble_ip: 10.89.94.30
+    molecule_dns: pangolin-test-dns
+    molecule_dns_ip: 10.89.94.31
+    molecule_pebble_version: 2.10.3
+    # The CA of Pebble's own HTTPS certificate, which Traefik trusts for the ACME API; prepare copies it here.
+    molecule_pebble_ca: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/pebble.minica.pem"
   children:
     hosts_under_test:
       vars:
@@ -16,7 +25,17 @@ all:
         pangolin_base_domain: example.test
         pangolin_server_secret: molecule-secret-not-for-production-0123456789
         pangolin_acme_email: admin@example.test
-        pangolin_acme_ca_server: https://acme-staging-v02.api.letsencrypt.org/directory
+        # Pebble by its address, as Traefik cannot resolve its name; its certificate is for the name pebble.
+        pangolin_acme_ca_server: https://10.89.94.30:14000/dir
+        # Pebble's short-lived profile, which Traefik renews within minutes when it takes certificates to last an hour.
+        pangolin_traefik_config_overrides:
+          certificatesResolvers:
+            letsencrypt:
+              acme:
+                profile: shortlived
+                certificatesDuration: 1
+        pangolin_traefik_secrets:
+          pebble-ca: "{{ lookup('ansible.builtin.file', molecule_pebble_ca, errors='ignore') | default('', true) }}"
         # Non-default tunnel ports prove each is published to the port Gerbil really listens on.
         pangolin_wireguard_port: 51830
         pangolin_clients_port: 21830
@@ -24,9 +43,12 @@ all:
           - 1602
         # A string, as from -e or an INI inventory, which config.yml must still get as a boolean.
         pangolin_telemetry: "false"
-        # Compose must pass a $ through, not substitute it.
         pangolin_traefik_environment:
+          # Compose must pass a $ through, not substitute it.
           MOLECULE_DOLLAR: user:$apr1$abc
+          # Traefik's ACME client trusts Pebble's API by this CA, under that name.
+          LEGO_CA_CERTIFICATES: /run/secrets/pebble-ca
+          LEGO_CA_SERVER_NAME: pebble
       hosts:
         proxy:
           container_name: pangolin-test-host

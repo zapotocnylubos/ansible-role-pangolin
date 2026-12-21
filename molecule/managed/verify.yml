@@ -10,6 +10,12 @@
     # curl, not uri: only curl sends a name to 127.0.0.1 with --resolve and keeps TLS SNI right; the certificate is
     # Traefik's own, as the staging CA's cannot be issued for example.test.
     curl: curl --silent --show-error --insecure --max-time 10
+    # A browser: its user agent, asking for a page, with its cookies kept; the test's names are on the host's loopback.
+    browser_jar: /root/molecule-browser.jar
+    browser: >-
+      {{ curl }} --cookie {{ browser_jar }} --cookie-jar {{ browser_jar }}
+      --user-agent 'Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0'
+      --header 'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
   tasks:
     - name: Read the site, until Newt is connected
       ansible.builtin.uri:
@@ -44,6 +50,77 @@
       failed_when: >-
         verify_guarded.stdout_lines[0] | default('') is not search(' (401|302|303|307)( |$)')
         or 'Host: guarded.example.test' in verify_guarded.stdout
+
+    # --- A person's browser on the guarded resource: to the sign-in, signed in, and through to the app -----------------
+    - name: Forget any earlier browser session
+      ansible.builtin.file:
+        path: "{{ browser_jar }}"
+        state: absent
+
+    - name: Open the guarded resource in a browser  # noqa: command-instead-of-module
+      ansible.builtin.command: >-
+        {{ browser }} -o /dev/null -w '%{http_code} %{redirect_url}' https://guarded.example.test/
+      register: verify_browser_guarded
+      changed_when: false
+
+    - name: Follow the redirect to the dashboard's sign-in page  # noqa: command-instead-of-module
+      ansible.builtin.command: >-
+        {{ browser }} -o /dev/null -w '%{http_code}' {{ verify_browser_guarded.stdout.split(' ') | last | quote }}
+      register: verify_browser_auth_page
+      changed_when: false
+
+    - name: It is the sign-in page for the resource, on the dashboard
+      ansible.builtin.assert:
+        that:
+          - verify_browser_guarded.stdout is match('30[27] https://pangolin\.example\.test/auth/resource/')
+          - verify_browser_auth_page.stdout == '200'
+        fail_msg: "{{ verify_browser_guarded.stdout }} {{ verify_browser_auth_page.stdout }}"
+
+    # The page's form posts this, and the session cookie lands in the browser's jar.
+    - name: Sign in on the dashboard, as the page does  # noqa: command-instead-of-module
+      ansible.builtin.command: >-
+        {{ browser }} --header 'Content-Type: application/json' --header 'X-CSRF-Token: x-csrf-protection'
+        --data '{"email": "admin@example.test", "password": "Molecule-Password-0123!"}'
+        https://pangolin.example.test/api/v1/auth/login
+      register: verify_browser_login
+      changed_when: false
+      failed_when: not (verify_browser_login.stdout | from_json).success | default(false)
+
+    # Signed in, the sign-in page sends the browser back to the resource with a one-time token: in the page it streams,
+    # whose script navigates there, or as an HTTP redirect.
+    - name: Open the sign-in page again, signed in  # noqa: command-instead-of-module
+      ansible.builtin.command: >-
+        {{ browser }} -w '\n%{redirect_url}' {{ verify_browser_guarded.stdout.split(' ') | last | quote }}
+      register: verify_browser_signed_in
+      changed_when: false
+
+    - name: Note where it sends the browser
+      ansible.builtin.set_fact:
+        verify_browser_next: >-
+          {{ verify_browser_signed_in.stdout_lines | last
+             if verify_browser_signed_in.stdout_lines | last is match('https://')
+             else verify_browser_signed_in.stdout
+                  | regex_findall('NEXT_REDIRECT;[a-z]+;(https://[^;]+);30[78];') | first | default('') }}
+
+    - name: It sends the browser back to the resource with a token
+      ansible.builtin.assert:
+        that:
+          - verify_browser_next is match('https://guarded\\.example\\.test/\\?resource_session_request_param=')
+        fail_msg: "{{ verify_browser_signed_in.stdout[-1500:] }}"
+
+    # Badger exchanges the token for the resource's own session cookie and sends the browser on to the app.
+    - name: Go there, and follow where it leads  # noqa: command-instead-of-module
+      ansible.builtin.command: >-
+        {{ browser }} --location -w '\n%{http_code} %{url_effective}' {{ verify_browser_next | quote }}
+      register: verify_browser_through
+      changed_when: false
+
+    - name: The app answers the signed-in browser, at the resource's own address
+      ansible.builtin.assert:
+        that:
+          - "'Host: guarded.example.test' in verify_browser_through.stdout"
+          - verify_browser_through.stdout_lines | last == '200 https://guarded.example.test/'
+        fail_msg: "{{ verify_browser_through.stdout_lines[-15:] }}"
 
     - name: Read the resources
       ansible.builtin.uri:
@@ -182,6 +259,41 @@
       delay: 2
       changed_when: false
 
+    # --- A raw TCP resource, made in the UI, as the role leaves those alone ---------------------------------------------
+    - name: Make a raw TCP resource on the raw TCP entry point
+      ansible.builtin.uri:
+        url: "{{ api }}/org/molecule/resource"
+        method: PUT
+        headers: "{{ auth }}"
+        body_format: json
+        body:
+          name: Raw
+          mode: tcp
+          proxyPort: 1602
+        status_code: [200, 201]
+      register: verify_raw
+
+    - name: Send it to the app through the site
+      ansible.builtin.uri:
+        url: "{{ api }}/resource/{{ verify_raw.json.data.resourceId }}/target"
+        method: PUT
+        headers: "{{ auth }}"
+        body_format: json
+        body:
+          siteId: "{{ verify_remade.json.data.siteId }}"
+          ip: molecule-app
+          port: 80
+        status_code: [200, 201]
+
+    # Plain HTTP over the raw TCP port: the app answers with the request it got, whose Host is the port's.
+    - name: Connect through the raw TCP port  # noqa: command-instead-of-module
+      ansible.builtin.command: curl --silent --show-error --max-time 10 http://127.0.0.1:1602/
+      register: verify_raw_connect
+      until: "'Host: 127.0.0.1:1602' in verify_raw_connect.stdout"
+      retries: 30
+      delay: 2
+      changed_when: false
+
     # --- A resource the site no longer declares is removed --------------------------------------------------------------
     - name: Declare only notify on the site
       ansible.builtin.set_fact:
@@ -199,16 +311,27 @@
         headers: "{{ auth }}"
       register: verify_after_removal
 
-    - name: Guarded is gone, notify still serves
+    - name: Guarded is gone, notify still serves, and the raw resource is left alone
       ansible.builtin.assert:
         that:
-          - verify_after_removal.json.data.resources | map(attribute='niceId') | list == ['notify']
-        quiet: true
+          - verify_after_removal.json.data.resources | rejectattr('resourceId', 'equalto', verify_raw.json.data.resourceId)
+              | map(attribute='niceId') | list == ['notify']
+          - verify_after_removal.json.data.resources | selectattr('resourceId', 'equalto', verify_raw.json.data.resourceId)
+              | list | length == 1
+        fail_msg: "{{ verify_after_removal.json.data.resources | map(attribute='niceId') | list }}"
 
     - name: The app still answers through the tunnel
       ansible.builtin.command: "{{ curl }} --resolve notify.example.test:443:127.0.0.1 https://notify.example.test/"
       register: verify_still
       until: "'Host: notify.example.test' in verify_still.stdout"
+      retries: 15
+      delay: 2
+      changed_when: false
+
+    - name: Connect through the raw TCP port again  # noqa: command-instead-of-module
+      ansible.builtin.command: curl --silent --show-error --max-time 10 http://127.0.0.1:1602/
+      register: verify_raw_still
+      until: "'Host: 127.0.0.1:1602' in verify_raw_still.stdout"
       retries: 15
       delay: 2
       changed_when: false
@@ -499,3 +622,26 @@
         that:
           - verify_ps_again.stdout_lines | map('from_json') | selectattr('Health', 'equalto', 'healthy') | list | length == 3
         fail_msg: "{{ verify_ps_again.stdout_lines }}"
+
+    # --- Every service stays healthy -------------------------------------------------------------------------------------
+    # Docker keeps the last five checks: Traefik's run every 30 seconds, the others' every 10.
+    - name: Wait until each service, Newt's too, has five health checks on record
+      ansible.builtin.command: docker inspect {{ verify_containers }} pangolin-site-proxy-1
+      register: verify_health
+      until: >-
+        verify_health.stdout | from_json | map(attribute='State.Health.Log') | map('length') | min == 5
+      retries: 30
+      delay: 10
+      changed_when: false
+
+    - name: Every check passed, and no service restarted or ran out of memory
+      vars:
+        verify_states: "{{ verify_health.stdout | from_json }}"
+      ansible.builtin.assert:
+        that:
+          - verify_states | map(attribute='State.Health.Log') | flatten | map(attribute='ExitCode') | unique == [0]
+          - verify_states | map(attribute='RestartCount') | unique == [0]
+          - verify_states | map(attribute='State.OOMKilled') | unique == [false]
+        fail_msg: >-
+          {{ verify_states | map(attribute='Name') | zip(verify_states | map(attribute='RestartCount'),
+             verify_states | map(attribute='State.OOMKilled'), verify_states | map(attribute='State.Health.Log')) | list | to_json }}

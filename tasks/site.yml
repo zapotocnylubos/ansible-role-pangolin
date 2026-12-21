@@ -18,7 +18,7 @@
     fail_msg: >-
       pangolin_site is true, as the server makes a site only for such a host; pangolin_site_name is lowercase letters,
       digits and dashes; pangolin_site_endpoint the server's URL,
-      https://<pangolin_dashboard_domain>; pangolin_site_secret at least 16 characters, the server's; each of
+      https://<pangolin_dashboard_domain>, with :<port> when its HTTPS port is not 443; pangolin_site_secret at least 16 characters, the server's; each of
       pangolin_site_networks a name, given once, other than the site's own and default.
     quiet: true
 

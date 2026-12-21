@@ -17,9 +17,28 @@
       for v in {{ verify_volumes }}; do
       find "$(docker volume inspect --format '{{ '{{' }}.Mountpoint{{ '}}' }}' pangolin_$v)" \( ! -uid 1000 -o ! -gid 1000 \);
       done
-    # curl, since it reaches the stack by host name on 127.0.0.1 with --resolve, which the uri module cannot do.
-    verify_api: >-
-      curl -sk -o /dev/null -w '%{http_code}' --resolve {{ dashboard }}:443:127.0.0.1 https://{{ dashboard }}/api/v1/
+    # A client that trusts Pebble's root alone, as a browser trusts Let's Encrypt's; the dashboard's name is the host's
+    # loopback.
+    verify_ca: /root/pebble-root.pem
+    verify_tls: curl --silent --show-error --max-time 10 --cacert {{ verify_ca }}
+    verify_api: "{{ verify_tls }} -o /dev/null -w '%{http_code}' https://{{ dashboard }}/api/v1/"
+    verify_admin:
+      email: admin@example.test
+      password: Molecule-Password-0123!
+    # Pangolin refuses an API call from a browser without it.
+    verify_csrf:
+      X-CSRF-Token: x-csrf-protection
+    # The README's commands, which the test runs as written.
+    verify_readme: "{{ lookup('ansible.builtin.file', lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') ~ '/README.md') }}"
+    verify_readme_patterns:
+      token: (?s)setup token is in Pangolin's log:\s+```sh\n(.*?)\n```
+      restart: '`(docker compose --project-directory /srv/pangolin restart traefik)`'
+      restore: (?s)```sh\n(cd /srv/pangolin\ndocker compose stop pangolin\nzstd .*?)\n```
+    # Prints the certificate served for the dashboard: who issued it, and its serial.
+    verify_cert: >-
+      set -o pipefail;
+      openssl s_client -connect 127.0.0.1:443 -servername {{ dashboard }} </dev/null 2>/dev/null
+      | openssl x509 -noout -issuer -serial
   tasks:
     - name: List the stack's containers
       ansible.builtin.command: docker compose --project-directory {{ pangolin_dir }} ps --all --format json
@@ -116,23 +135,148 @@
         that:
           - verify_http.stdout in ['301', '302', '307', '308']
 
+    - name: Take the README's commands, to run them as written
+      ansible.builtin.set_fact:
+        verify_readme_commands:
+          token: "{{ verify_readme | regex_search(verify_readme_patterns.token, '\\1') | default([''], true) | first }}"
+          restart: "{{ verify_readme | regex_search(verify_readme_patterns.restart, '\\1') | default([''], true) | first }}"
+          restore: "{{ verify_readme | regex_search(verify_readme_patterns.restore, '\\1') | default([''], true) | first }}"
+
+    - name: The README has each
+      ansible.builtin.assert:
+        that:
+          - verify_readme_commands.values() | select('equalto', '') | list | length == 0
+        fail_msg: "{{ verify_readme_commands | to_json }}"
+        quiet: true
+
+    # --- The certificate, issued by an ACME CA over the HTTP challenge, and renewed -------------------------------------
+    # Pebble makes a new root each time it starts.
+    - name: Fetch Pebble's root, which signs what it issues  # noqa: command-instead-of-module
+      ansible.builtin.shell: >-
+        curl --silent --show-error --fail --insecure https://{{ molecule_pebble_ip }}:15000/roots/0 > {{ verify_ca }}
+      changed_when: true
+
     # Every dashboard route uses the Badger middleware, so an answer proves the plugin, the routers and Pangolin.
-    - name: Request the dashboard and the API over HTTPS  # noqa: command-instead-of-module
-      ansible.builtin.command: >-
-        curl -sk -o /dev/null -w '%{http_code}'
-        --resolve {{ dashboard }}:443:127.0.0.1 https://{{ dashboard }}{{ item }}
+    - name: Request the dashboard and the API over HTTPS, once the certificate is issued  # noqa: command-instead-of-module
+      ansible.builtin.command: "{{ verify_tls }} -o /dev/null -w '%{http_code}' https://{{ dashboard }}{{ item }}"
       loop:
         - /
         - /api/v1/
       register: verify_https
+      until: verify_https.rc == 0
+      retries: 40
+      delay: 3
       changed_when: false
 
-    - name: The dashboard and the API answer
+    - name: Read the certificate served
+      ansible.builtin.shell: "{{ verify_cert }}"
+      args:
+        executable: /bin/bash
+      register: verify_cert_first
+      changed_when: false
+
+    - name: The dashboard and the API answer, with a certificate Pebble issued for the name
       ansible.builtin.assert:
         that:
           - verify_https.results[0].stdout in ['200', '302', '307']
           - verify_https.results[1].stdout == '200'
-        fail_msg: "{{ verify_https.results | map(attribute='stdout') | join(', ') }}"
+          - verify_cert_first.stdout is search('issuer=.*Pebble')
+        fail_msg: "{{ verify_https.results | map(attribute='stdout') | join(', ') }} {{ verify_cert_first.stdout }}"
+
+    # Pebble's short-lived certificates last 21 minutes; Traefik, taking them to last an hour, renews one with 20 minutes
+    # left, checking each minute.
+    - name: Wait until Traefik renews it
+      ansible.builtin.shell: "{{ verify_cert }}"
+      args:
+        executable: /bin/bash
+      register: verify_cert_renewed
+      until: >-
+        verify_cert_renewed.stdout_lines | select('match', 'serial=') | list
+        != verify_cert_first.stdout_lines | select('match', 'serial=') | list
+      retries: 30
+      delay: 10
+      changed_when: false
+
+    - name: Request the API with the renewed certificate
+      ansible.builtin.command: "{{ verify_api }}"
+      register: verify_api_renewed
+      changed_when: false
+
+    - name: The renewed certificate is Pebble's too, and served
+      ansible.builtin.assert:
+        that:
+          - verify_cert_renewed.stdout is search('issuer=.*Pebble')
+          - verify_api_renewed.stdout == '200'
+        fail_msg: "{{ verify_cert_renewed.stdout }} {{ verify_api_renewed.stdout }}"
+
+    # --- The first run, as the README tells it ----------------------------------------------------------------------------
+    # The dashboard's pages stream a redirect, which their script follows, or send an HTTP one.
+    - name: Open the dashboard  # noqa: command-instead-of-module
+      ansible.builtin.command: "{{ verify_tls }} --location -w '\\n%{http_code} %{url_effective}' https://{{ dashboard }}/"
+      register: verify_first_page
+      changed_when: false
+
+    - name: Note where it sends the browser
+      ansible.builtin.set_fact:
+        verify_first_next: >-
+          {{ verify_first_page.stdout | regex_findall('NEXT_REDIRECT;[a-z]+;([^;]+);30[78];')
+             | default([(verify_first_page.stdout_lines | last).split(' ') | last | urlsplit('path')], true) | first }}
+
+    - name: Go there  # noqa: command-instead-of-module
+      ansible.builtin.command: >-
+        {{ verify_tls }} --location -o /dev/null -w '%{http_code} %{url_effective}'
+        {{ ('https://' ~ dashboard ~ verify_first_next) | quote }}
+      register: verify_setup_page
+      changed_when: false
+
+    - name: It is the initial setup
+      ansible.builtin.assert:
+        that:
+          - verify_first_next == '/auth/initial-setup'
+          - verify_setup_page.stdout == '200 https://' ~ dashboard ~ '/auth/initial-setup'
+        fail_msg: "{{ verify_first_next }} {{ verify_setup_page.stdout }}"
+
+    - name: Read the setup token with the README's command  # noqa: command-instead-of-shell (the README's, as written)
+      ansible.builtin.shell: "{{ verify_readme_commands.token }}"
+      register: verify_token
+      until: "verify_token.stdout is search('Token: \\S+')"
+      retries: 15
+      delay: 2
+      changed_when: false
+
+    - name: Make the server admin with it, as the setup page does
+      ansible.builtin.uri:
+        url: https://{{ dashboard }}/api/v1/auth/set-server-admin
+        method: PUT
+        headers: "{{ verify_csrf }}"
+        body_format: json
+        body: "{{ verify_admin | combine({'setupToken': verify_token.stdout | regex_search('Token: (\\S+)', '\\1') | first}) }}"
+        ca_path: "{{ verify_ca }}"
+
+    - name: Sign in as the admin
+      ansible.builtin.uri:
+        url: https://{{ dashboard }}/api/v1/auth/login
+        method: POST
+        headers: "{{ verify_csrf }}"
+        body_format: json
+        body: "{{ verify_admin }}"
+        ca_path: "{{ verify_ca }}"
+      register: verify_login
+
+    - name: Open the dashboard signed in  # noqa: command-instead-of-module
+      ansible.builtin.command: >-
+        {{ verify_tls }} --location -w '\n%{http_code} %{url_effective}'
+        --cookie {{ verify_login.cookies_string | quote }} https://{{ dashboard }}/
+      register: verify_signed_in
+      changed_when: false
+
+    - name: It no longer asks for the setup or a sign-in
+      ansible.builtin.assert:
+        that:
+          - verify_signed_in.stdout_lines | last is match('200 ')
+          - verify_signed_in.stdout is not search('NEXT_REDIRECT;[a-z]+;[^;]*(initial-setup|/auth/login)')
+          - verify_signed_in.stdout_lines | last is not search('initial-setup|/auth/login')
+        fail_msg: "{{ verify_signed_in.stdout_lines | last }} {{ verify_signed_in.stdout | regex_findall('NEXT_REDIRECT[^\"]*') }}"
 
     - name: Read the secrets' directory
       ansible.builtin.stat:
@@ -176,6 +320,38 @@
           - verify_foreign.stdout == ''
           - verify_pangolin_log.stdout is not search('(?i)EACCES|EROFS|EPERM|permission denied|read-only file system')
         fail_msg: "{{ verify_users.stdout_lines + verify_foreign.stdout_lines + verify_pangolin_log.stdout_lines[-30:] }}"
+
+    # --- The README's advice for a certificate whose DNS record came late: restart Traefik alone ------------------------
+    - name: Note when Gerbil and Traefik started
+      ansible.builtin.command: >-
+        docker inspect --format '{{ '{{' }}.State.StartedAt{{ '}}' }}' pangolin-gerbil-1 pangolin-traefik-1
+      register: verify_before_restart
+      changed_when: false
+
+    - name: Restart Traefik with the README's command  # noqa: command-instead-of-shell (the README's, as written)
+      ansible.builtin.shell: "{{ verify_readme_commands.restart }}"
+      changed_when: true
+
+    - name: Request the API through the restarted Traefik
+      ansible.builtin.command: "{{ verify_api }}"
+      register: verify_api_restarted
+      until: verify_api_restarted.stdout == '200'
+      retries: 15
+      delay: 2
+      changed_when: false
+
+    - name: Read when Gerbil and Traefik started, again
+      ansible.builtin.command: >-
+        docker inspect --format '{{ '{{' }}.State.StartedAt{{ '}}' }}' pangolin-gerbil-1 pangolin-traefik-1
+      register: verify_after_restart
+      changed_when: false
+
+    - name: Traefik restarted, Gerbil and its tunnels kept running, and HTTPS answers
+      ansible.builtin.assert:
+        that:
+          - verify_after_restart.stdout_lines[0] == verify_before_restart.stdout_lines[0]
+          - verify_after_restart.stdout_lines[1] != verify_before_restart.stdout_lines[1]
+        fail_msg: "{{ verify_before_restart.stdout_lines }} {{ verify_after_restart.stdout_lines }}"
 
     - name: Note the containers
       ansible.builtin.command: docker inspect --format '{{ '{{' }}.Id{{ '}}' }}' {{ verify_containers }}
@@ -279,6 +455,71 @@
           - verify_gerbil_restarted.stdout != verify_gerbil_started.stdout
         fail_msg: "{{ verify_foreign_forced.stdout_lines + verify_ps_forced.stdout_lines }}"
 
+    # --- The README's way back to a dump ------------------------------------------------------------------------------
+    - name: Find the newest dump
+      ansible.builtin.shell: >-
+        set -o pipefail; ls -1t /var/backups/compose-app/pangolin/*.zst | head -1
+      args:
+        executable: /bin/bash
+      register: verify_newest_dump
+      changed_when: false
+
+    - name: Change the database after it
+      ansible.builtin.shell: |
+        set -eu
+        db=$(docker volume inspect --format '{{ '{{' }}.Mountpoint{{ '}}' }}' pangolin_pangolin)/db.sqlite
+        python3 -c 'import sqlite3, sys
+        c = sqlite3.connect(sys.argv[1], timeout=30)
+        c.execute("CREATE TABLE molecule_mark (value TEXT)")
+        c.commit()' "$db"
+      changed_when: true
+
+    - name: Restore the dump with the README's commands, as written but for the dump's name
+      ansible.builtin.shell: |
+        set -euo pipefail
+        {{ verify_readme_commands.restore
+           | regex_replace('/var/backups/compose-app/pangolin/[^ ]+[.]zst', verify_newest_dump.stdout) }}
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Wait until Pangolin is healthy again
+      ansible.builtin.command: docker inspect --format '{{ '{{' }}.State.Health.Status{{ '}}' }}' pangolin-pangolin-1
+      register: verify_restored_health
+      until: verify_restored_health.stdout == 'healthy'
+      retries: 30
+      delay: 5
+      changed_when: false
+
+    - name: Look for the change in the restored database
+      ansible.builtin.shell: >-
+        python3 -c 'import sqlite3, sys;
+        print(sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True).execute(
+        "SELECT count(*) FROM sqlite_master WHERE name = ?", ("molecule_mark",)).fetchone()[0])'
+        "$(docker volume inspect --format '{{ '{{' }}.Mountpoint{{ '}}' }}' pangolin_pangolin)/db.sqlite"
+      register: verify_restored_mark
+      changed_when: false
+
+    - name: Find files of another owner after the restore  # noqa: command-instead-of-shell (a loop, in the variable)
+      ansible.builtin.shell: "{{ verify_foreign_files }}"
+      register: verify_restored_foreign
+      changed_when: false
+
+    - name: Request the API after the restore
+      ansible.builtin.command: "{{ verify_api }}"
+      register: verify_api_restored
+      until: verify_api_restored.stdout == '200'
+      retries: 15
+      delay: 2
+      changed_when: false
+
+    - name: The change is gone, the files are Pangolin's, and Pangolin answers through Traefik
+      ansible.builtin.assert:
+        that:
+          - verify_restored_mark.stdout == '0'
+          - verify_restored_foreign.stdout == ''
+        fail_msg: "{{ verify_restored_mark.stdout }} {{ verify_restored_foreign.stdout_lines }}"
+
     - name: Apply the role without a WireGuard port
       delegate_to: localhost
       become: false
@@ -288,6 +529,16 @@
       failed_when: >-
         verify_no_wireguard.rc == 0
         or 'pangolin_wireguard_port' not in verify_no_wireguard.stdout ~ verify_no_wireguard.stderr
+
+    - name: Apply the role with a public HTTPS port that is not one
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: "{{ verify_apply }} --extra-vars pangolin_public_https_port=70000"
+      register: verify_bad_public_port
+      changed_when: false
+      failed_when: >-
+        verify_bad_public_port.rc == 0
+        or 'pangolin_public_https_port must be a port' not in verify_bad_public_port.stdout ~ verify_bad_public_port.stderr
 
     - name: Apply the role without an HTTP port
       delegate_to: localhost
@@ -314,6 +565,157 @@
           - "'80/tcp' not in (verify_no_http.stdout | from_json)"
           - "'443/tcp' in (verify_no_http.stdout | from_json)"
         fail_msg: "{{ verify_no_http.stdout }}"
+
+    # --- HTTPS on another port: in every address Pangolin gives out -----------------------------------------------------
+    - name: Apply the role with HTTPS on port 8443, which people reach
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: >-
+        {{ verify_apply }} --extra-vars pangolin_https_port=8443 --extra-vars pangolin_public_https_port=8443
+      changed_when: true
+
+    - name: Request the API on that port
+      ansible.builtin.command: "{{ verify_tls }} -o /dev/null -w '%{http_code}' https://{{ dashboard }}:8443/api/v1/"
+      register: verify_8443
+      until: verify_8443.stdout == '200'
+      retries: 15
+      delay: 2
+      changed_when: false
+
+    - name: Follow the dashboard's HTTP address, as a browser does  # noqa: command-instead-of-module
+      ansible.builtin.command: >-
+        {{ verify_tls }} --location -o /dev/null -w '%{http_code} %{url_effective}' http://{{ dashboard }}/auth/login
+      register: verify_8443_http
+      changed_when: false
+
+    - name: Call the API from the dashboard's origin, as its pages do  # noqa: command-instead-of-module
+      ansible.builtin.command: >-
+        {{ verify_tls }} -o /dev/null --dump-header - --header 'Origin: https://{{ dashboard }}:8443'
+        https://{{ dashboard }}:8443/api/v1/
+      register: verify_8443_cors
+      changed_when: false
+
+    - name: Sign in on that port
+      ansible.builtin.uri:
+        url: https://{{ dashboard }}:8443/api/v1/auth/login
+        method: POST
+        headers: "{{ verify_csrf }}"
+        body_format: json
+        body: "{{ verify_admin }}"
+        ca_path: "{{ verify_ca }}"
+      register: verify_8443_login
+
+    - name: Read who signed in
+      ansible.builtin.uri:
+        url: https://{{ dashboard }}:8443/api/v1/user
+        headers:
+          Cookie: "{{ verify_8443_login.cookies_string }}"
+        ca_path: "{{ verify_ca }}"
+      register: verify_8443_user
+
+    # The link Pangolin's reset email carries, which the admin hands over by hand when no mail server is set.
+    - name: Make a password reset link, as an admin does for a user
+      ansible.builtin.uri:
+        url: https://{{ dashboard }}:8443/api/v1/user/{{ verify_8443_user.json.data.userId }}/generate-password-reset-code
+        method: POST
+        headers: "{{ verify_csrf | combine({'Cookie': verify_8443_login.cookies_string}) }}"
+        ca_path: "{{ verify_ca }}"
+      register: verify_8443_reset
+
+    - name: Open the link  # noqa: command-instead-of-module
+      ansible.builtin.command: >-
+        {{ verify_tls }} -o /dev/null -w '%{http_code}' {{ verify_8443_reset.json.data.url | quote }}
+      register: verify_8443_reset_page
+      changed_when: false
+
+    - name: The redirect, the API's origin and the link carry the port, and the link's page answers
+      ansible.builtin.assert:
+        that:
+          - verify_8443_http.stdout == '200 https://' ~ dashboard ~ ':8443/auth/login'
+          - "verify_8443_cors.stdout is search('(?im)^access-control-allow-origin: https://pangolin[.]example[.]test:8443.?$')"
+          - verify_8443_reset.json.data.url is match('https://' ~ dashboard ~ ':8443/auth/reset-password[?]')
+          - verify_8443_reset_page.stdout == '200'
+        fail_msg: "{{ verify_8443_http.stdout }} {{ verify_8443_cors.stdout_lines }} {{ verify_8443_reset.json.data.url }}"
+
+    # --- HTTPS published on 8443, which a router forwards 443 to: the addresses carry no port, by default -------------------------
+    - name: Apply the role with HTTPS on port 8443, reached on 443, with the default public port
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: >-
+        {{ verify_apply }} --extra-vars pangolin_https_port=8443
+      changed_when: true
+
+    - name: Request the API on the published port
+      ansible.builtin.command: "{{ verify_tls }} -o /dev/null -w '%{http_code}' https://{{ dashboard }}:8443/api/v1/"
+      register: verify_forwarded
+      until: verify_forwarded.stdout == '200'
+      retries: 15
+      delay: 2
+      changed_when: false
+
+    - name: Read where the dashboard's HTTP address redirects  # noqa: command-instead-of-module
+      ansible.builtin.command: >-
+        {{ verify_tls }} -o /dev/null -w '%{redirect_url}' http://{{ dashboard }}/auth/login
+      register: verify_forwarded_http
+      changed_when: false
+
+    - name: Call the API from the address people use  # noqa: command-instead-of-module
+      ansible.builtin.command: >-
+        {{ verify_tls }} -o /dev/null --dump-header - --header 'Origin: https://{{ dashboard }}'
+        https://{{ dashboard }}:8443/api/v1/
+      register: verify_forwarded_cors
+      changed_when: false
+
+    - name: Sign in through the published port
+      ansible.builtin.uri:
+        url: https://{{ dashboard }}:8443/api/v1/auth/login
+        method: POST
+        headers: "{{ verify_csrf }}"
+        body_format: json
+        body: "{{ verify_admin }}"
+        ca_path: "{{ verify_ca }}"
+      register: verify_forwarded_login
+
+    - name: Make a password reset link again
+      ansible.builtin.uri:
+        url: https://{{ dashboard }}:8443/api/v1/user/{{ verify_8443_user.json.data.userId }}/generate-password-reset-code
+        method: POST
+        headers: "{{ verify_csrf | combine({'Cookie': verify_forwarded_login.cookies_string}) }}"
+        ca_path: "{{ verify_ca }}"
+      register: verify_forwarded_reset
+
+    - name: The redirect, the API's origin and the link carry no port
+      ansible.builtin.assert:
+        that:
+          - verify_forwarded_http.stdout == 'https://' ~ dashboard ~ '/auth/login'
+          - "verify_forwarded_cors.stdout is search('(?im)^access-control-allow-origin: https://pangolin[.]example[.]test.?$')"
+          - verify_forwarded_reset.json.data.url is match('https://' ~ dashboard ~ '/auth/reset-password[?]')
+        fail_msg: >-
+          {{ verify_forwarded_http.stdout }} {{ verify_forwarded_cors.stdout_lines }}
+          {{ verify_forwarded_reset.json.data.url }}
+
+    # --- Every service stays healthy -------------------------------------------------------------------------------------
+    # Docker keeps the last five checks: Traefik's run every 30 seconds, the others' every 10.
+    - name: Wait until each service has five health checks on record
+      ansible.builtin.command: docker inspect {{ verify_containers }}
+      register: verify_health
+      until: >-
+        verify_health.stdout | from_json | map(attribute='State.Health.Log') | map('length') | min == 5
+      retries: 30
+      delay: 10
+      changed_when: false
+
+    - name: Every check passed, and no service restarted or ran out of memory
+      vars:
+        verify_states: "{{ verify_health.stdout | from_json }}"
+      ansible.builtin.assert:
+        that:
+          - verify_states | map(attribute='State.Health.Log') | flatten | map(attribute='ExitCode') | unique == [0]
+          - verify_states | map(attribute='RestartCount') | unique == [0]
+          - verify_states | map(attribute='State.OOMKilled') | unique == [false]
+        fail_msg: >-
+          {{ verify_states | map(attribute='Name') | zip(verify_states | map(attribute='RestartCount'),
+             verify_states | map(attribute='State.OOMKilled'), verify_states | map(attribute='State.Health.Log')) | list | to_json }}
 
     # A volume of the stack's name that Compose did not make, on a host without the stack.
     - name: Remove the stack and everything it keeps

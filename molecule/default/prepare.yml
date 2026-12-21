@@ -7,3 +7,10 @@
     - name: Apply the docker role
       ansible.builtin.include_role:
         name: zapotocnylubos.docker
+
+    # Static, in Pebble's image: the CA of Pebble's own HTTPS certificate, for the inventory to hand Traefik.
+    - name: Copy the CA of Pebble's API to the controller
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: docker cp {{ molecule_pebble }}:/test/certs/pebble.minica.pem {{ molecule_pebble_ca }}
+      changed_when: true

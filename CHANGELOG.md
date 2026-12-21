@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.0 (2026-12-21)
+
+- `pangolin_public_https_port`, the HTTPS port people reach the dashboard on, `443` by default. Set to another port, it
+  is carried by the dashboard's address: `app.dashboard_url` and the API's allowed origin in Pangolin's configuration,
+  and the dashboard's HTTP to HTTPS redirect, so links in Pangolin's emails and the dashboard's own calls to its API
+  lead to that port. A host that publishes HTTPS on another `pangolin_https_port`, such as 8443, which people reach
+  directly, sets it to that port; its links pointed at 443 before. A host behind a front or a router people reach on
+  443 leaves it. The upgrade changes nothing on a running host until it is set; setting it recreates the stack once.
+
 ## 1.4.0 (2026-12-20)
 
 - Traefik and Pangolin run as uid 1000, the node user of Pangolin's image, on read-only file systems; Traefik loses

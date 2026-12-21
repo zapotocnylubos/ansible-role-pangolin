@@ -3,9 +3,9 @@
   hosts: proxy
   gather_facts: false
   tasks:
-    - name: Remove the host
+    - name: Remove the host, Pebble and its DNS server
       delegate_to: localhost
-      ansible.builtin.command: docker rm --force --volumes {{ container_name }}
+      ansible.builtin.command: docker rm --force --volumes {{ container_name }} {{ molecule_pebble }} {{ molecule_dns }}
       changed_when: true
       failed_when: false
 

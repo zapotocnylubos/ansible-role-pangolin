@@ -9,6 +9,16 @@
     fail_msg: pangolin_base_domain and pangolin_acme_email must be set, and pangolin_server_secret must have at least 8 characters.
     quiet: true
 
+- name: Check the public HTTPS port
+  ansible.builtin.assert:
+    that:
+      - >-
+        pangolin_public_https_port in ['', none]
+        or (pangolin_public_https_port | string is match('^[0-9]+$')
+            and pangolin_public_https_port | int >= 1 and pangolin_public_https_port | int <= 65535)
+    fail_msg: pangolin_public_https_port must be a port from 1 to 65535, or empty for 443.
+    quiet: true
+
 # Traefik and Pangolin run as their user, and before 1.4 ran as root. A volume of the stack's name that Compose did not
 # make for it is someone else's: refused, never handed over.
 - name: Look for the stack's volumes

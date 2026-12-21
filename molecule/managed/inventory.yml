@@ -29,6 +29,9 @@ all:
           pangolin_api_key: "{{ lookup('ansible.builtin.file', molecule_key_file, errors='ignore') | default('', true) }}"
           pangolin_org_id: molecule
           pangolin_org_name: Molecule
+          # A raw TCP resource's entry point, which the test makes a resource on by hand, as the role leaves those to the UI.
+          pangolin_raw_tcp_ports:
+            - 1602
         site:
           pangolin_site: true
           # Pangolin's API on the stack's network, which the test's self-signed certificate would otherwise stand between.
