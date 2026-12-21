@@ -37,7 +37,7 @@ Add the role and the collections it uses to your `requirements.yml`:
 roles:
   - name: zapotocnylubos.pangolin
     src: git+https://github.com/zapotocnylubos/ansible-role-pangolin.git
-    version: v1.5.0
+    version: v1.5.1
   - name: zapotocnylubos.compose_app
     src: git+https://github.com/zapotocnylubos/ansible-role-compose-app.git
     version: v1.0.0
@@ -457,8 +457,9 @@ the same on every push, in two scenarios.
 - a dump of the database before a change to the running stack;
 - a file of root's in a volume of the running stack handed over, which recreates Gerbil too;
 - the README's restore, run as written on the newest dump: a later change to the database gone, Pangolin healthy;
-- an empty WireGuard port and a public HTTPS port out of range refused, and an empty HTTP port publishing none while
-  HTTPS still answers;
+- an empty WireGuard port and a public HTTPS port out of range refused, and so are a published port out of range or
+  not a number and a port published twice over one protocol; an empty HTTP port publishing none while HTTPS still
+  answers;
 - HTTPS on port 8443 with `pangolin_public_https_port: 8443`: the HTTP redirect, the API's allowed origin and a password reset link carrying the port, and the
   link's page answering;
 - HTTPS on 8443 reached on 443 through a forward, with the default public port: the same, carrying no port;

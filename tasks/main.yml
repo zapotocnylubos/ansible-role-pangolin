@@ -19,6 +19,31 @@
     fail_msg: pangolin_public_https_port must be a port from 1 to 65535, or empty for 443.
     quiet: true
 
+# Docker would refuse these only when the stack starts, after the role has written its files.
+- name: Check the published ports
+  vars:
+    # The integration API's port is published on loopback, which a port published on every address takes too.
+    tcp: >-
+      {{ [pangolin_http_port, pangolin_https_port] | reject('in', ['', none]) | list
+         + pangolin_raw_tcp_ports | list
+         + ([pangolin_integration_port] if pangolin_integration_api | bool
+            and pangolin_bind_address in ['', none, '127.0.0.1'] else []) }}
+    udp: "{{ [pangolin_wireguard_port, pangolin_clients_port] + pangolin_raw_udp_ports | list }}"
+    ports: "{{ tcp | list + udp | list + [pangolin_integration_port] }}"
+  ansible.builtin.assert:
+    that:
+      - ports | map('string') | reject('match', '^[0-9]{1,5}$') | list | length == 0
+      - ports | map('int') | reject('ge', 1) | list | length == 0
+      - ports | map('int') | reject('le', 65535) | list | length == 0
+      - tcp | map('int') | unique | length == tcp | length
+      - udp | map('int') | unique | length == udp | length
+    fail_msg: >-
+      pangolin_http_port and pangolin_https_port (each a port, or empty), pangolin_wireguard_port,
+      pangolin_clients_port, pangolin_integration_port and pangolin_raw_tcp_ports and pangolin_raw_udp_ports must be
+      ports from 1 to 65535, each published once per protocol: {{ tcp | join(', ') }} over TCP,
+      {{ udp | join(', ') }} over UDP, and {{ pangolin_integration_port }} for the integration API.
+    quiet: true
+
 # Traefik and Pangolin run as their user, and before 1.4 ran as root. A volume of the stack's name that Compose did not
 # make for it is someone else's: refused, never handed over.
 - name: Look for the stack's volumes

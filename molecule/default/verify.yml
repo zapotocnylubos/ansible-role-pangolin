@@ -540,6 +540,27 @@
         verify_bad_public_port.rc == 0
         or 'pangolin_public_https_port must be a port' not in verify_bad_public_port.stdout ~ verify_bad_public_port.stderr
 
+    - name: Apply the role with ports Docker would refuse
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: "{{ verify_apply }} --extra-vars '{{ item | to_json }}'"
+      loop:
+        - pangolin_https_port: 99999
+        - pangolin_https_port: 8443:443
+        - pangolin_raw_tcp_ports: [80]
+        - pangolin_raw_udp_ports: [51830]
+        - pangolin_clients_port: 51830
+        - pangolin_integration_port: 70000
+        # The value checked in the message is the first.
+        - pangolin_http_port: 3003
+          pangolin_integration_api: true
+      register: verify_bad_ports
+      changed_when: false
+      failed_when: >-
+        verify_bad_ports.rc == 0
+        or 'each published once per protocol' not in verify_bad_ports.stdout ~ verify_bad_ports.stderr
+        or ([item.values() | first] | flatten | first | string) not in verify_bad_ports.stdout ~ verify_bad_ports.stderr
+
     - name: Apply the role without an HTTP port
       delegate_to: localhost
       become: false

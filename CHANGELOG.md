@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.1 (2026-12-21)
+
+- A published port that is not a port from 1 to 65535, or one published twice over the same protocol (a raw
+  resource's on the host port of HTTP or HTTPS, or the integration API's on loopback, say), is refused before anything
+  is written, with the ports named. Docker used to refuse it only when the stack started. `pangolin_http_port` and
+  `pangolin_https_port` are host ports alone: one given as an address and a port, such as `127.0.0.1:8080`, is now
+  refused; set `pangolin_bind_address` instead.
+
 ## 1.5.0 (2026-12-21)
 
 - `pangolin_public_https_port`, the HTTPS port people reach the dashboard on, `443` by default. Set to another port, it
