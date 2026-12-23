@@ -11,9 +11,9 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Pangolin's, Gerbil's, Traefik's and Newt's images, pinned in defaults/main.yml",
+      "description": "Pangolin's, Gerbil's, Traefik's and Newt's images, pinned in vars/main.yml",
       "managerFilePatterns": [
-        "/^defaults/main\\.yml$/"
+        "/^vars/main\\.yml$/"
       ],
       "matchStrings": [
         "pangolin_[a-z_]*image: (?<depName>[a-z0-9./-]+):(?<currentValue>[A-Za-z0-9._-]+)"
@@ -24,7 +24,7 @@
       "customType": "regex",
       "description": "The Badger Traefik plugin",
       "managerFilePatterns": [
-        "/^defaults/main\\.yml$/"
+        "/^vars/main\\.yml$/"
       ],
       "matchStrings": [
         "pangolin_badger_version: (?<currentValue>v[0-9.]+)"

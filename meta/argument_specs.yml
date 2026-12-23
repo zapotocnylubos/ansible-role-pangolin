@@ -22,19 +22,6 @@ argument_specs:
         type: str
         required: true
         description: The email address Let's Encrypt sends expiry notices to.
-      pangolin_traefik_config_token:
-        type: str
-        no_log: true
-        description: The bearer token Traefik reads its routes from Pangolin with. Empty derives one from the server secret.
-      pangolin_dir:
-        type: path
-        description: Where the stack lives on the host.
-      pangolin_project_name:
-        type: str
-        description: The Compose project name, which also names the volumes.
-      pangolin_network_name:
-        type: str
-        description: The Docker network's name, which containers of local sites join.
       pangolin_network_ipam:
         type: list
         elements: dict
@@ -42,35 +29,9 @@ argument_specs:
         description:
           - The network's address plan, as Compose's ipam.config (subnet, ip_range, gateway). Set when the network is
             created; the role refuses to change it on a network that exists.
-      pangolin_image:
-        type: str
-        description: The Pangolin image, with an exact version tag.
-      pangolin_gerbil_image:
-        type: str
-        description: The Gerbil image, with an exact version tag.
-      pangolin_traefik_image:
-        type: str
-        description: The Traefik image, with an exact version tag.
-      pangolin_badger_version:
-        type: str
-        description: The Badger Traefik plugin's version.
       pangolin_domains:
         type: dict
         description: Pangolin's domains, keyed by the ID stored in its database.
-      pangolin_log_level:
-        type: str
-        choices:
-          - debug
-          - info
-          - warn
-          - error
-        description: Pangolin's log level.
-      pangolin_telemetry:
-        type: bool
-        description: Whether Pangolin sends anonymous usage statistics.
-      pangolin_flags:
-        type: dict
-        description: Pangolin's flags section.
       pangolin_config_overrides:
         type: dict
         description: Merged recursively over the generated config.yml.
@@ -104,27 +65,12 @@ argument_specs:
         type: list
         elements: int
         description: Ports for raw UDP resources.
-      pangolin_traefik_log_level:
-        type: str
-        choices:
-          - TRACE
-          - DEBUG
-          - INFO
-          - WARN
-          - ERROR
-        description: Traefik's log level.
-      pangolin_traefik_read_timeout:
-        type: str
-        description: How long Traefik waits for a request body, which limits upload time.
       pangolin_acme_ca_server:
         type: str
         description: The ACME directory URL.
       pangolin_acme_dns_provider:
         type: str
         description: A Traefik DNS provider; set, it replaces the HTTP challenge with the DNS challenge.
-      pangolin_traefik_insecure_skip_verify:
-        type: bool
-        description: Skip TLS verification of every backend.
       pangolin_traefik_config_overrides:
         type: dict
         description: Merged recursively over the generated traefik.yml.
@@ -135,34 +81,12 @@ argument_specs:
       pangolin_traefik_environment:
         type: dict
         description: Environment variables for Traefik. Never a secret; use pangolin_traefik_secrets.
-      pangolin_load_wireguard_module:
-        type: bool
-        description: Load the wireguard kernel module on the host, now and at boot.
-      pangolin_gerbil_extra_args:
-        type: list
-        elements: str
-        description: Extra command-line flags for Gerbil.
       pangolin_memory_limit:
         type: str
         description: Pangolin's memory limit.
-      pangolin_memory_reservation:
-        type: str
-        description: Pangolin's memory reservation.
-      pangolin_gerbil_memory_limit:
-        type: str
-        description: Gerbil's memory limit.
       pangolin_traefik_memory_limit:
         type: str
         description: Traefik's memory limit.
-      pangolin_log_max_size:
-        type: str
-        description: The size at which Docker rotates a container's log.
-      pangolin_log_max_file:
-        type: int
-        description: How many rotated logs Docker keeps per container.
-      pangolin_wait_timeout:
-        type: int
-        description: Seconds to wait for every service to be healthy.
       pangolin_integration_api:
         type: bool
         description: Turn on Pangolin's integration API, published on the host's loopback only.
@@ -221,27 +145,6 @@ argument_specs:
         type: list
         elements: dict
         description: The Docker networks of the containers the resources reach, each a name.
-      pangolin_site_dir:
-        type: str
-        description: Where the site's stack lives on the host.
-      pangolin_site_project_name:
-        type: str
-        description: The site's Compose project name, and its network's.
-      pangolin_newt_image:
-        type: str
-        description: Newt's image, pinned exactly.
-      pangolin_newt_memory_limit:
-        type: str
-        description: Newt's memory limit.
       pangolin_site_extra_hosts:
         type: dict
         description: Extra host names for Newt, as name to address.
-      pangolin_wait_timeout:
-        type: int
-        description: Seconds to wait for Newt to be healthy, which it is once its tunnel is up.
-      pangolin_log_max_size:
-        type: str
-        description: The size at which Docker rotates Newt's log.
-      pangolin_log_max_file:
-        type: int
-        description: How many rotated logs Docker keeps.

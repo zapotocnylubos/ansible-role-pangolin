@@ -41,8 +41,6 @@ all:
         pangolin_clients_port: 21830
         pangolin_raw_tcp_ports:
           - 1602
-        # A string, as from -e or an INI inventory, which config.yml must still get as a boolean.
-        pangolin_telemetry: "false"
         pangolin_traefik_environment:
           # Compose must pass a $ through, not substitute it.
           MOLECULE_DOLLAR: user:$apr1$abc

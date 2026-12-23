@@ -4,7 +4,7 @@
   become: true
   gather_facts: false
   vars:
-    pangolin_dir: /srv/pangolin
+    stack_dir: /srv/pangolin
     dashboard: pangolin.example.test
     # The role applied again from the controller, as converge does, with --extra-vars appended.
     verify_apply: >-
@@ -32,6 +32,7 @@
     verify_readme: "{{ lookup('ansible.builtin.file', lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') ~ '/README.md') }}"
     verify_readme_patterns:
       token: (?s)setup token is in Pangolin's log:\s+```sh\n(.*?)\n```
+      volumes: '(?m)^(for v in pangolin letsencrypt gerbil; do docker volume create .*?; done)$'
       restart: '`(docker compose --project-directory /srv/pangolin restart traefik)`'
       restore: (?s)```sh\n(cd /srv/pangolin\ndocker compose stop pangolin\nzstd .*?)\n```
     # Prints the certificate served for the dashboard: who issued it, and its serial.
@@ -41,7 +42,7 @@
       | openssl x509 -noout -issuer -serial
   tasks:
     - name: List the stack's containers
-      ansible.builtin.command: docker compose --project-directory {{ pangolin_dir }} ps --all --format json
+      ansible.builtin.command: docker compose --project-directory {{ stack_dir }} ps --all --format json
       register: verify_ps
       changed_when: false
 
@@ -55,7 +56,7 @@
         fail_msg: "{{ containers | items2dict(key_name='Service', value_name='Status') | to_json }}"
 
     - name: Read Traefik's log
-      ansible.builtin.command: docker compose --project-directory {{ pangolin_dir }} logs traefik
+      ansible.builtin.command: docker compose --project-directory {{ stack_dir }} logs traefik
       register: verify_traefik_log
       changed_when: false
 
@@ -65,7 +66,7 @@
           - "'Plugins are disabled' not in verify_traefik_log.stdout"
 
     - name: Read Gerbil's log
-      ansible.builtin.command: docker compose --project-directory {{ pangolin_dir }} logs gerbil
+      ansible.builtin.command: docker compose --project-directory {{ stack_dir }} logs gerbil
       register: verify_gerbil_log
       changed_when: false
 
@@ -78,12 +79,12 @@
         fail_msg: "{{ verify_gerbil_log.stdout }}"
 
     - name: List the UDP ports Gerbil listens on
-      ansible.builtin.command: docker compose --project-directory {{ pangolin_dir }} exec gerbil netstat -uln
+      ansible.builtin.command: docker compose --project-directory {{ stack_dir }} exec gerbil netstat -uln
       register: verify_gerbil_udp
       changed_when: false
 
     - name: List the ports Gerbil publishes
-      ansible.builtin.command: docker compose --project-directory {{ pangolin_dir }} port --protocol udp gerbil {{ item }}
+      ansible.builtin.command: docker compose --project-directory {{ stack_dir }} port --protocol udp gerbil {{ item }}
       loop:
         - 51830
         - 21830
@@ -100,7 +101,7 @@
 
     - name: Request Traefik's config from Pangolin without the token
       ansible.builtin.command: >-
-        docker compose --project-directory {{ pangolin_dir }} exec pangolin
+        docker compose --project-directory {{ stack_dir }} exec pangolin
         curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3001/api/v1/traefik-config
       register: verify_config_endpoint
       changed_when: false
@@ -112,7 +113,7 @@
         fail_msg: "HTTP {{ verify_config_endpoint.stdout }}"
 
     - name: Read a Traefik variable holding a dollar sign
-      ansible.builtin.command: docker compose --project-directory {{ pangolin_dir }} exec traefik printenv MOLECULE_DOLLAR
+      ansible.builtin.command: docker compose --project-directory {{ stack_dir }} exec traefik printenv MOLECULE_DOLLAR
       register: verify_dollar
       changed_when: false
 
@@ -309,7 +310,7 @@
       changed_when: false
 
     - name: Read Pangolin's log
-      ansible.builtin.command: docker compose --project-directory {{ pangolin_dir }} logs pangolin
+      ansible.builtin.command: docker compose --project-directory {{ stack_dir }} logs pangolin
       register: verify_pangolin_log
       changed_when: false
 
@@ -361,7 +362,9 @@
     - name: Apply the role with another Traefik log level
       delegate_to: localhost
       become: false
-      ansible.builtin.command: "{{ verify_apply }} --extra-vars pangolin_traefik_log_level=DEBUG"
+      ansible.builtin.command: >-
+        {{ verify_apply }} --extra-vars
+        '{{ {'pangolin_traefik_config_overrides': pangolin_traefik_config_overrides | combine({'log': {'level': 'DEBUG'}})} | to_json }}'
       changed_when: true
 
     - name: Read the containers again
@@ -388,7 +391,7 @@
     - name: Apply the role again with another log level
       delegate_to: localhost
       become: false
-      ansible.builtin.command: "{{ verify_apply }} --extra-vars pangolin_log_level=debug"
+      ansible.builtin.command: "{{ verify_apply }} --extra-vars '{{ {'pangolin_config_overrides': {'app': {'log_level': 'debug'}}} | to_json }}'"
       changed_when: true
 
     - name: Read the newest dump
@@ -401,7 +404,7 @@
       changed_when: false
 
     - name: List the stack's containers after the change
-      ansible.builtin.command: docker compose --project-directory {{ pangolin_dir }} ps --all --format json
+      ansible.builtin.command: docker compose --project-directory {{ stack_dir }} ps --all --format json
       register: verify_ps_after
       changed_when: false
 
@@ -429,7 +432,7 @@
     - name: Apply the role with the same settings
       delegate_to: localhost
       become: false
-      ansible.builtin.command: "{{ verify_apply }} --extra-vars pangolin_log_level=debug"
+      ansible.builtin.command: "{{ verify_apply }} --extra-vars '{{ {'pangolin_config_overrides': {'app': {'log_level': 'debug'}}} | to_json }}'"
       changed_when: true
 
     - name: Read when Gerbil started, again
@@ -443,7 +446,7 @@
       changed_when: false
 
     - name: List the stack's containers after the forced deploy
-      ansible.builtin.command: docker compose --project-directory {{ pangolin_dir }} ps --all --format json
+      ansible.builtin.command: docker compose --project-directory {{ stack_dir }} ps --all --format json
       register: verify_ps_forced
       changed_when: false
 
@@ -738,11 +741,16 @@
           {{ verify_states | map(attribute='Name') | zip(verify_states | map(attribute='RestartCount'),
              verify_states | map(attribute='State.OOMKilled'), verify_states | map(attribute='State.Health.Log')) | list | to_json }}
 
+    - name: Note Gerbil's image, for the containers of a stack kept elsewhere below
+      ansible.builtin.command: docker inspect --format '{{ '{{' }}.Config.Image{{ '}}' }}' pangolin-gerbil-1
+      register: verify_gerbil_image
+      changed_when: false
+
     # A volume of the stack's name that Compose did not make, on a host without the stack.
     - name: Remove the stack and everything it keeps
       ansible.builtin.shell: >-
-        docker compose --project-directory {{ pangolin_dir }} down --volumes &&
-        rm -rf {{ pangolin_dir }} /etc/compose-app/pangolin /var/backups/compose-app/pangolin
+        docker compose --project-directory {{ stack_dir }} down --volumes &&
+        rm -rf {{ stack_dir }} /etc/compose-app/pangolin /var/backups/compose-app/pangolin
       changed_when: true
 
     - name: Make a volume of the stack's name that Compose did not make
@@ -764,7 +772,7 @@
         set -o pipefail;
         stat -c %u "$(docker volume inspect --format '{{ '{{' }}.Mountpoint{{ '}}' }}' pangolin_letsencrypt)";
         docker ps --all --quiet --filter label=com.docker.compose.project=pangolin | wc -l;
-        test -e {{ pangolin_dir }} && echo present || echo absent
+        test -e {{ stack_dir }} && echo present || echo absent
       args:
         executable: /bin/bash
       register: verify_foreign_volume_state
@@ -779,3 +787,44 @@
     - name: Remove that volume
       ansible.builtin.command: docker volume rm pangolin_letsencrypt
       changed_when: true
+
+    - name: Make the volumes as the README's move of an existing install does  # noqa: command-instead-of-shell (a loop, in the README)
+      ansible.builtin.shell: "{{ verify_readme | regex_search(verify_readme_patterns.volumes, '\\1') | first }}"
+      changed_when: true
+
+    - name: The role takes them as its own
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: "{{ verify_apply }} --check"
+      changed_when: false
+
+    - name: Apply the role with an option 1.6 removed
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: "{{ verify_apply }} --extra-vars pangolin_dir=/opt/pangolin"
+      register: verify_removed
+      changed_when: false
+      failed_when: >-
+        verify_removed.rc == 0 or 'removed pangolin_dir.' not in verify_removed.stdout ~ verify_removed.stderr
+        or 'changed=0' not in verify_removed.stdout
+
+    # As the containers of stacks set up before 1.6 with pangolin_dir, and with pangolin_project_name too.
+    - name: Leave containers of a stack kept elsewhere
+      ansible.builtin.command: >-
+        docker create --label com.docker.compose.project={{ item }}
+        --label com.docker.compose.project.working_dir=/opt/{{ item }} {{ verify_gerbil_image.stdout }}
+      loop:
+        - pangolin
+        - tunnel
+      changed_when: true
+
+    - name: Apply the role beside a stack kept elsewhere
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command: "{{ verify_apply }}"
+      register: verify_elsewhere
+      changed_when: false
+      failed_when: >-
+        verify_elsewhere.rc == 0 or 'pangolin /opt/pangolin' not in verify_elsewhere.stdout ~ verify_elsewhere.stderr
+        or 'tunnel /opt/tunnel' not in verify_elsewhere.stdout ~ verify_elsewhere.stderr
+        or 'changed=0' not in verify_elsewhere.stdout

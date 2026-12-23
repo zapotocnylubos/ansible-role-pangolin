@@ -1,5 +1,46 @@
 # Changelog
 
+## 1.6.0 (2026-12-23)
+
+Fewer options: 25 are gone. An inventory that sets one is refused before anything changes, with its name; take it out.
+What it did is fixed at its former default, or done another way:
+
+- **Pangolin's settings** go in `pangolin_config_overrides`: `pangolin_log_level` as `app.log_level`,
+  `pangolin_telemetry` as `app.telemetry.anonymous_usage`, and `pangolin_flags` as `flags`. A flag you leave out now has
+  the role's value, not Pangolin's: sign-up by invitation only, for one.
+- **Traefik's settings** go in `pangolin_traefik_config_overrides`: `pangolin_traefik_log_level` as `log.level`,
+  `pangolin_traefik_insecure_skip_verify` as `serversTransport.insecureSkipVerify`, and
+  `pangolin_traefik_read_timeout` as `entryPoints.websecure.transport.respondingTimeouts.readTimeout`.
+- **The stack's place:** `pangolin_dir`, `pangolin_project_name`, `pangolin_network_name`, `pangolin_site_dir`,
+  `pangolin_site_project_name`. The server is the project `pangolin` in `/srv/pangolin`, on the network `pangolin`; a
+  site is the project `pangolin-site` in `/srv/pangolin-site`. A server found elsewhere on the host is refused, and so
+  is a site under one of the two names. Move it before upgrading:
+  1. Detach the containers of other stacks, a front's and local sites', from its network.
+  2. Run `docker compose down` in its directory, never with `--volumes`, which deletes the database. Check that
+     `docker network ls` no longer lists its network, whose addresses the new one may need.
+  3. Move the directory to `/srv/pangolin`, or a site's to `/srv/pangolin-site`.
+  4. A server's volumes are named after its project. After another name than `pangolin`, here `tunnel`, copy them:
+
+     ```sh
+     for v in pangolin letsencrypt gerbil; do
+       docker volume create --label com.docker.compose.project=pangolin --label "com.docker.compose.volume=$v" "pangolin_$v"
+       docker run --rm -v "tunnel_$v":/old:ro -v "pangolin_$v":/new alpine cp -a /old/. /new/
+     done
+     ```
+
+  5. Upgrade, and attach the other stacks' containers to `pangolin`, a local site's by `pangolin_site_networks`.
+  6. Once the dashboard asks you to sign in, not for a setup token, delete what the old project name leaves, which holds
+     secrets: `/etc/compose-app/tunnel`, `/var/backups/compose-app/tunnel` and the volumes `tunnel_*`.
+- **Versions:** `pangolin_image`, `pangolin_gerbil_image`, `pangolin_traefik_image`, `pangolin_newt_image` and
+  `pangolin_badger_version`. The role pins a set tested together; the way back is its previous release.
+- **Fixed:** `pangolin_memory_reservation` (256m), `pangolin_gerbil_memory_limit` (256m),
+  `pangolin_newt_memory_limit` (128m), `pangolin_log_max_size` (10m), `pangolin_log_max_file` (3) and
+  `pangolin_wait_timeout` (300).
+- **Gone:** `pangolin_traefik_config_token`, always derived from the server secret; `pangolin_gerbil_extra_args`; and
+  `pangolin_load_wireguard_module`: the role always loads the module.
+
+On a host that set none of them, the upgrade changes nothing.
+
 ## 1.5.1 (2026-12-21)
 
 - A published port that is not a port from 1 to 65535, or one published twice over the same protocol (a raw

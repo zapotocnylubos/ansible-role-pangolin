@@ -1,4 +1,9 @@
 ---
+- name: Refuse removed options, and a stack kept elsewhere
+  ansible.builtin.include_tasks: moved.yml
+  vars:
+    here: {project: "{{ _pangolin_project_name }}", dir: "{{ _pangolin_dir }}"}
+
 # Pangolin refuses these at start, which would otherwise surface only as an unhealthy service after the wait.
 - name: Check the values Pangolin requires
   ansible.builtin.assert:
@@ -49,7 +54,7 @@
 - name: Look for the stack's volumes
   ansible.builtin.command: >-
     docker volume inspect --format '{{ '{{' }}index .Labels "com.docker.compose.project"{{ '}}' }}'
-    {{ pangolin_project_name }}_{{ item }}
+    {{ _pangolin_project_name }}_{{ item }}
   loop: "{{ _pangolin_volumes }}"
   register: pangolin_volumes_found
   changed_when: false
@@ -60,18 +65,17 @@
   vars:
     foreign: >-
       {{ pangolin_volumes_found.results | selectattr('rc', 'equalto', 0)
-         | rejectattr('stdout', 'equalto', pangolin_project_name) | map(attribute='item')
-         | map('regex_replace', '^', pangolin_project_name ~ '_') | list }}
+         | rejectattr('stdout', 'equalto', _pangolin_project_name) | map(attribute='item')
+         | map('regex_replace', '^', _pangolin_project_name ~ '_') | list }}
   ansible.builtin.assert:
     that:
       - foreign | length == 0
     fail_msg: >-
       The Docker volumes {{ foreign | join(', ') }} exist, but Compose did not make them for the stack
-      {{ pangolin_project_name }}. Rename or remove them first, or set pangolin_project_name.
+      {{ _pangolin_project_name }}. Rename or remove them first.
     quiet: true
 
 - name: Load the wireguard kernel module, now and at boot
-  when: pangolin_load_wireguard_module
   community.general.modprobe:
     name: wireguard
     state: present
@@ -85,9 +89,9 @@
     group: root
     mode: "{{ item.mode }}"
   loop:
-    - path: "{{ pangolin_dir }}"
+    - path: "{{ _pangolin_dir }}"
       mode: "0750"
-    - path: "{{ pangolin_dir }}/config/traefik"
+    - path: "{{ _pangolin_dir }}/config/traefik"
       mode: "0755"
   loop_control:
     label: "{{ item.path }}"
@@ -97,7 +101,7 @@
 - name: Write Traefik's configuration
   ansible.builtin.template:
     src: "{{ item }}.j2"
-    dest: "{{ pangolin_dir }}/config/traefik/{{ item }}"
+    dest: "{{ _pangolin_dir }}/config/traefik/{{ item }}"
     owner: root
     group: root
     mode: "0644"
@@ -125,7 +129,7 @@
 # and fails if anything else is attached: refused here, before anything stops. The plan the role last deployed is kept
 # beside the stack (none before 1.2, or for a network Docker chose the addresses of).
 - name: Look for the network
-  ansible.builtin.command: docker network inspect --format '{{ '{{' }}.Name{{ '}}' }}' {{ pangolin_network_name | quote }}
+  ansible.builtin.command: docker network inspect --format '{{ '{{' }}.Name{{ '}}' }}' {{ _pangolin_network_name | quote }}
   register: pangolin_network_found
   changed_when: false
   failed_when: false
@@ -133,7 +137,7 @@
 
 - name: Read the address plan deployed
   ansible.builtin.slurp:
-    src: "{{ pangolin_dir }}/.network-ipam"
+    src: "{{ _pangolin_dir }}/.network-ipam"
   register: pangolin_network_ipam_deployed
   failed_when: false
 
@@ -146,7 +150,7 @@
     that:
       - pangolin_network_found.rc != 0 or deployed == pangolin_network_ipam
     fail_msg: >-
-      The network {{ pangolin_network_name }} exists with the address plan {{ deployed | to_json }}, not
+      The network {{ _pangolin_network_name }} exists with the address plan {{ deployed | to_json }}, not
       {{ pangolin_network_ipam | to_json }}. Changing it means removing the network: stop the stack and every container
       attached to it, remove the network, and apply again.
     quiet: true
@@ -155,8 +159,8 @@
 # makes them and hands them over before the first start.
 - name: Make the volumes Traefik and Pangolin write to
   ansible.builtin.command: >-
-    docker volume create --label com.docker.compose.project={{ pangolin_project_name }}
-    --label com.docker.compose.volume={{ item.item }} {{ pangolin_project_name }}_{{ item.item }}
+    docker volume create --label com.docker.compose.project={{ _pangolin_project_name }}
+    --label com.docker.compose.volume={{ item.item }} {{ _pangolin_project_name }}_{{ item.item }}
   loop: >-
     {{ pangolin_volumes_found.results | rejectattr('rc', 'equalto', 0)
        | selectattr('item', 'in', _pangolin_owned_volumes) | list }}
@@ -168,7 +172,7 @@
   ansible.builtin.shell: |
     set -eu
     for volume in {{ _pangolin_owned_volumes | join(' ') }}; do
-      path=$(docker volume inspect --format '{{ '{{' }}.Mountpoint{{ '}}' }}' {{ pangolin_project_name }}_"$volume" 2> /dev/null) || continue
+      path=$(docker volume inspect --format '{{ '{{' }}.Mountpoint{{ '}}' }}' {{ _pangolin_project_name }}_"$volume" 2> /dev/null) || continue
       if [ -n "$(find "$path" \( ! -uid {{ _pangolin_uid }} -o ! -gid {{ _pangolin_uid }} \) -print -quit)" ]; then
         echo "$path"
       fi
@@ -180,7 +184,7 @@
 - name: Read which of the stack's services run, and as whom
   ansible.builtin.shell: >-
     set -o pipefail;
-    docker ps --quiet --filter label=com.docker.compose.project={{ pangolin_project_name }}
+    docker ps --quiet --filter label=com.docker.compose.project={{ _pangolin_project_name }}
     | xargs -r docker inspect --format
     '{{ '{{' }}index .Config.Labels "com.docker.compose.service"{{ '}}' }} {{ '{{' }}.Config.User{{ '}}' }}'
   args:
@@ -223,9 +227,9 @@
       {{ (lookup('ansible.builtin.template', 'traefik.yml.j2') ~ lookup('ansible.builtin.template', 'dynamic_config.yml.j2'))
          | hash('sha256') }}
     pangolin_stack:
-      name: "{{ pangolin_project_name }}"
+      name: "{{ _pangolin_project_name }}"
       compose: "{{ role_path }}/templates/compose.yml.j2"
-      dir: "{{ pangolin_dir }}"
+      dir: "{{ _pangolin_dir }}"
       secrets: >-
         {{ {'pangolin-config.yml': lookup('ansible.builtin.template', 'config.yml.j2')}
            | combine(pangolin_traefik_secrets) }}
@@ -237,7 +241,7 @@
         -{% if pangolin_chown_in_dump | bool %}; {{ pangolin_chown }}{% endif %}
       public:
         - gerbil
-      wait_timeout: "{{ pangolin_wait_timeout }}"
+      wait_timeout: "{{ _pangolin_wait_timeout }}"
       recreate: "{{ 'always' if pangolin_chown_forced | bool else 'auto' }}"
   no_log: true
 
@@ -251,7 +255,7 @@
 - name: Remember the address plan deployed
   ansible.builtin.copy:
     content: "{{ pangolin_network_ipam | to_json }}\n"
-    dest: "{{ pangolin_dir }}/.network-ipam"
+    dest: "{{ _pangolin_dir }}/.network-ipam"
     owner: root
     group: root
     mode: "0644"
@@ -259,7 +263,7 @@
 # Before 1.1 the secrets were in the stack's directory.
 - name: Remove the secrets' old directory
   ansible.builtin.file:
-    path: "{{ pangolin_dir }}/secrets"
+    path: "{{ _pangolin_dir }}/secrets"
     state: absent
 
 - name: Manage the organization, its sites and their resources

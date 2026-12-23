@@ -1,9 +1,9 @@
 # {{ ansible_managed }}
-name: {{ pangolin_project_name }}
+name: {{ _pangolin_project_name }}
 
 services:
   traefik:
-    image: {{ pangolin_traefik_image }}
+    image: {{ _pangolin_traefik_image }}
     restart: unless-stopped
     user: "{{ _pangolin_uid }}:{{ _pangolin_uid }}"
     labels:
@@ -54,19 +54,16 @@ services:
     logging:
       driver: json-file
       options:
-        max-size: {{ pangolin_log_max_size }}
-        max-file: "{{ pangolin_log_max_file }}"
+        max-size: {{ _pangolin_log_max_size }}
+        max-file: "{{ _pangolin_log_max_file }}"
 
   gerbil:
-    image: {{ pangolin_gerbil_image }}
+    image: {{ _pangolin_gerbil_image }}
     restart: unless-stopped
     command:
       - --reachableAt=http://gerbil:3004
       - --generateAndSaveKeyTo=/var/config/key
       - --remoteConfig=http://pangolin:3001/api/v1/
-{% for arg in pangolin_gerbil_extra_args %}
-      - {{ arg | replace('$', '$$') | to_json }}
-{% endfor %}
     # Root: WireGuard and its firewall rules need NET_ADMIN, which Docker gives a non-root process only in its bounding
     # set, and neither Gerbil nor ip and iptables carry it as a file capability.
     cap_add:
@@ -97,15 +94,15 @@ services:
     deploy:
       resources:
         limits:
-          memory: {{ pangolin_gerbil_memory_limit }}
+          memory: {{ _pangolin_gerbil_memory_limit }}
     logging:
       driver: json-file
       options:
-        max-size: {{ pangolin_log_max_size }}
-        max-file: "{{ pangolin_log_max_file }}"
+        max-size: {{ _pangolin_log_max_size }}
+        max-file: "{{ _pangolin_log_max_file }}"
 
   pangolin:
-    image: {{ pangolin_image }}
+    image: {{ _pangolin_image }}
     restart: unless-stopped
     user: "{{ _pangolin_uid }}:{{ _pangolin_uid }}"
     cap_drop:
@@ -152,12 +149,12 @@ services:
         limits:
           memory: {{ pangolin_memory_limit }}
         reservations:
-          memory: {{ pangolin_memory_reservation }}
+          memory: {{ _pangolin_memory_reservation }}
     logging:
       driver: json-file
       options:
-        max-size: {{ pangolin_log_max_size }}
-        max-file: "{{ pangolin_log_max_file }}"
+        max-size: {{ _pangolin_log_max_size }}
+        max-file: "{{ _pangolin_log_max_file }}"
 
 volumes:
   letsencrypt:
@@ -167,7 +164,7 @@ volumes:
 
 networks:
   default:
-    name: {{ pangolin_network_name }}
+    name: {{ _pangolin_network_name }}
 {% if pangolin_network_ipam %}
     ipam:
       config: {{ pangolin_network_ipam | to_json }}
@@ -176,7 +173,7 @@ networks:
 secrets:
 {% for name in pangolin_traefik_secrets %}
   {{ name }}:
-    file: /etc/compose-app/{{ pangolin_project_name }}/{{ name }}
+    file: /etc/compose-app/{{ _pangolin_project_name }}/{{ name }}
 {% endfor %}
   pangolin-config:
-    file: /etc/compose-app/{{ pangolin_project_name }}/pangolin-config.yml
+    file: /etc/compose-app/{{ _pangolin_project_name }}/pangolin-config.yml

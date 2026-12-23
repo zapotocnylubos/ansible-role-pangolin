@@ -113,7 +113,7 @@
 
         - name: Read when the resources were last applied
           ansible.builtin.slurp:
-            src: "{{ pangolin_dir }}/.resources-applied"
+            src: "{{ _pangolin_dir }}/.resources-applied"
           register: pangolin_resources_applied
           failed_when: false
 
@@ -273,7 +273,7 @@
             - name: Remember the resources applied
               ansible.builtin.copy:
                 content: "{{ _pangolin_resources_hash }}"
-                dest: "{{ pangolin_dir }}/.resources-applied"
+                dest: "{{ _pangolin_dir }}/.resources-applied"
                 mode: "0644"
 
           # no_log hides why a call failed; this says which one and what Pangolin answered, without the key.

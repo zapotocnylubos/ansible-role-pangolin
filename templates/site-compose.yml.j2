@@ -1,11 +1,11 @@
 # {{ ansible_managed }}
-name: {{ pangolin_site_project_name }}
+name: {{ _pangolin_site_project_name }}
 
 services:
   # Newt: dials out to the server and carries the site's resources to their containers, on their stacks' networks, as
   # a front does; it publishes nothing.
   proxy:
-    image: {{ pangolin_newt_image }}
+    image: {{ _pangolin_newt_image }}
     restart: unless-stopped
     command:
       - newt
@@ -52,16 +52,16 @@ services:
     deploy:
       resources:
         limits:
-          memory: {{ pangolin_newt_memory_limit }}
+          memory: {{ _pangolin_newt_memory_limit }}
     logging:
       driver: json-file
       options:
-        max-size: {{ pangolin_log_max_size }}
-        max-file: "{{ pangolin_log_max_file }}"
+        max-size: {{ _pangolin_log_max_size }}
+        max-file: "{{ _pangolin_log_max_file }}"
 
 networks:
   default:
-    name: {{ pangolin_site_project_name }}
+    name: {{ _pangolin_site_project_name }}
 {% for network in pangolin_site_networks %}
   {{ network.name }}:
     external: true
@@ -69,4 +69,4 @@ networks:
 
 secrets:
   newt.json:
-    file: /etc/compose-app/{{ pangolin_site_project_name }}/newt.json
+    file: /etc/compose-app/{{ _pangolin_site_project_name }}/newt.json

@@ -2,6 +2,11 @@
 # A site: Newt, which dials out to the server and carries the site's resources to the containers it reaches over
 # Docker networks. Its ID and secret are derived from pangolin_site_secret, as the server derives them when it makes
 # the site, so neither is stored.
+- name: Refuse removed options, and a site kept elsewhere
+  ansible.builtin.include_tasks: moved.yml
+  vars:
+    here: {project: "{{ _pangolin_site_project_name }}", dir: "{{ _pangolin_site_dir }}"}
+
 - name: Check the site's settings
   ansible.builtin.assert:
     that:
@@ -13,7 +18,7 @@
       - pangolin_site_networks | rejectattr('name', 'defined') | list | length == 0
       - pangolin_site_networks | map(attribute='name') | reject('match', '^[A-Za-z0-9][A-Za-z0-9_.-]*$') | list | length == 0
       - pangolin_site_networks | map(attribute='name') | unique | length == pangolin_site_networks | length
-      - pangolin_site_networks | map(attribute='name') | intersect([pangolin_site_project_name, 'default']) | length == 0
+      - pangolin_site_networks | map(attribute='name') | intersect([_pangolin_site_project_name, 'default']) | length == 0
       - pangolin_site_extra_hosts is mapping
     fail_msg: >-
       pangolin_site is true, as the server makes a site only for such a host; pangolin_site_name is lowercase letters,
@@ -57,7 +62,7 @@
 
 - name: Create the site's directory
   ansible.builtin.file:
-    path: "{{ pangolin_site_dir }}"
+    path: "{{ _pangolin_site_dir }}"
     state: directory
     owner: root
     group: root
@@ -69,7 +74,7 @@
 - name: Look for Newt's tunnel
   ansible.builtin.shell: >-
     set -o pipefail;
-    docker compose --project-name {{ pangolin_site_project_name | quote }} logs --no-color --no-log-prefix proxy 2>/dev/null
+    docker compose --project-name {{ _pangolin_site_project_name | quote }} logs --no-color --no-log-prefix proxy 2>/dev/null
     | grep -E 'Tunnel connection to server established|Tunnel destroyed' | tail -n 1 | grep -c 'Tunnel destroyed' || true
   args:
     executable: /bin/bash
@@ -81,13 +86,13 @@
 - name: Render what the site is deployed with
   ansible.builtin.set_fact:
     pangolin_site_stack:
-      name: "{{ pangolin_site_project_name }}"
+      name: "{{ _pangolin_site_project_name }}"
       compose: "{{ role_path }}/templates/site-compose.yml.j2"
-      dir: "{{ pangolin_site_dir }}"
+      dir: "{{ _pangolin_site_dir }}"
       secrets:
         newt.json: "{{ {'id': _pangolin_newt_id, 'secret': _pangolin_newt_secret, 'endpoint': pangolin_site_endpoint} | to_json }}"
       # Healthy once Newt holds its tunnel to the server.
-      wait_timeout: "{{ pangolin_wait_timeout }}"
+      wait_timeout: "{{ _pangolin_wait_timeout }}"
       recreate: "{{ 'always' if pangolin_site_tunnel.stdout | trim == '1' else 'auto' }}"
   no_log: true
 

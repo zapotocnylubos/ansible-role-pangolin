@@ -1,4 +1,57 @@
 ---
+# Every version, pinned exactly; Renovate updates them here. The way back is the role's previous release.
+# Traefik stays on the minor line Pangolin's own installer ships.
+_pangolin_image: fosrl/pangolin:1.28.3
+_pangolin_gerbil_image: fosrl/gerbil:1.6.0
+_pangolin_traefik_image: traefik:3.7.21
+_pangolin_newt_image: fosrl/newt:1.22.2
+_pangolin_badger_version: v1.8.0
+
+# Where the server's stack and a site's live, and their Compose projects' names; the server's also names its volumes and
+# its network, which containers of local sites join.
+_pangolin_dir: /srv/pangolin
+_pangolin_project_name: pangolin
+_pangolin_network_name: pangolin
+_pangolin_site_dir: /srv/pangolin-site
+_pangolin_site_project_name: pangolin-site
+
+_pangolin_memory_reservation: 256m
+_pangolin_gerbil_memory_limit: 256m
+_pangolin_newt_memory_limit: 128m
+
+# Logs Docker keeps on the host per container, and how many seconds to wait for a stack to be healthy.
+_pangolin_log_max_size: 10m
+_pangolin_log_max_file: 3
+_pangolin_wait_timeout: 300
+
+# The options 1.6 removed. One still set is refused: ignored, it could start a second, empty Pangolin.
+_pangolin_removed_options:
+  - pangolin_image
+  - pangolin_gerbil_image
+  - pangolin_traefik_image
+  - pangolin_badger_version
+  - pangolin_newt_image
+  - pangolin_dir
+  - pangolin_project_name
+  - pangolin_network_name
+  - pangolin_site_dir
+  - pangolin_site_project_name
+  - pangolin_log_level
+  - pangolin_telemetry
+  - pangolin_flags
+  - pangolin_traefik_log_level
+  - pangolin_traefik_read_timeout
+  - pangolin_traefik_insecure_skip_verify
+  - pangolin_log_max_size
+  - pangolin_log_max_file
+  - pangolin_wait_timeout
+  - pangolin_memory_reservation
+  - pangolin_gerbil_memory_limit
+  - pangolin_newt_memory_limit
+  - pangolin_traefik_config_token
+  - pangolin_gerbil_extra_args
+  - pangolin_load_wireguard_module
+
 # Traefik and Pangolin run as the node user of Pangolin's image; Traefik as the same user, since Pangolin reads its
 # acme.json, which Traefik keeps at 0600.
 _pangolin_uid: 1000
@@ -18,8 +71,7 @@ _pangolin_https_port_suffix: >-
 _pangolin_dashboard_url: "https://{{ pangolin_dashboard_domain }}{{ _pangolin_https_port_suffix }}"
 # Without it Pangolin serves the Traefik config, every backend and header value, to anything that reaches its internal port.
 _pangolin_traefik_config_token: >-
-  {{ pangolin_traefik_config_token if pangolin_traefik_config_token else
-     (pangolin_server_secret ~ ':traefik-config') | hash('sha256') }}
+  {{ (pangolin_server_secret ~ ':traefik-config') | hash('sha256') }}
 
 _pangolin_config:
   gerbil:
@@ -28,9 +80,9 @@ _pangolin_config:
     base_endpoint: "{{ pangolin_dashboard_domain }}"
   app:
     dashboard_url: "{{ _pangolin_dashboard_url }}"
-    log_level: "{{ pangolin_log_level }}"
+    log_level: info
     telemetry:
-      anonymous_usage: "{{ pangolin_telemetry | bool }}"
+      anonymous_usage: false
   domains: "{{ pangolin_domains }}"
   server:
     secret: "{{ pangolin_server_secret }}"
@@ -49,7 +101,13 @@ _pangolin_config:
       credentials: false
   traefik:
     config_token: "{{ _pangolin_traefik_config_token }}"
-  flags: "{{ pangolin_flags | combine({'enable_integration_api': true} if pangolin_integration_api | bool else {}) }}"
+  flags: >-
+    {{ {
+      'require_email_verification': false,
+      'disable_signup_without_invite': true,
+      'disable_user_create_org': false,
+      'allow_raw_resources': true
+    } | combine({'enable_integration_api': true} if pangolin_integration_api | bool else {}) }}
 
 # The integration API listens on 3003 in the container; the role publishes it on the host's loopback.
 _pangolin_integration_config: >-
@@ -116,9 +174,9 @@ _pangolin_traefik_config:
     plugins:
       badger:
         moduleName: github.com/fosrl/badger
-        version: "{{ pangolin_badger_version }}"
+        version: "{{ _pangolin_badger_version }}"
   log:
-    level: "{{ pangolin_traefik_log_level }}"
+    level: INFO
   certificatesResolvers:
     letsencrypt:
       acme: >-
@@ -136,7 +194,7 @@ _pangolin_traefik_config:
       'web': {'address': ':80'},
       'websecure': {
         'address': ':443',
-        'transport': {'respondingTimeouts': {'readTimeout': pangolin_traefik_read_timeout}},
+        'transport': {'respondingTimeouts': {'readTimeout': '30m'}},
         'http': {
           'tls': {'certResolver': 'letsencrypt'},
           'encodedCharacters': {'allowEncodedSlash': true, 'allowEncodedQuestionMark': true}
@@ -144,7 +202,7 @@ _pangolin_traefik_config:
       }
     } | combine(_pangolin_raw_entrypoints) }}
   serversTransport:
-    insecureSkipVerify: "{{ pangolin_traefik_insecure_skip_verify | bool }}"
+    insecureSkipVerify: false
   ping:
     entryPoint: web
 

@@ -37,7 +37,7 @@ Add the role and the collections it uses to your `requirements.yml`:
 roles:
   - name: zapotocnylubos.pangolin
     src: git+https://github.com/zapotocnylubos/ansible-role-pangolin.git
-    version: v1.5.1
+    version: v1.6.0
   - name: zapotocnylubos.compose_app
     src: git+https://github.com/zapotocnylubos/ansible-role-compose-app.git
     version: v1.0.0
@@ -89,7 +89,9 @@ docker compose --project-directory /srv/pangolin logs pangolin | grep -A1 'SETUP
 ## Options
 
 The ones you are most likely to change. Every option, with its default, is in
-[`defaults/main.yml`](defaults/main.yml) and described in [`meta/argument_specs.yml`](meta/argument_specs.yml).
+[`defaults/main.yml`](defaults/main.yml) and described in [`meta/argument_specs.yml`](meta/argument_specs.yml). The stack
+lives in `/srv/pangolin`, a site's in `/srv/pangolin-site`, and the role pins the versions in
+[`vars/main.yml`](vars/main.yml).
 
 | Variable                                | Default                       | What it does                                              |
 | --------------------------------------- | ----------------------------- | --------------------------------------------------------- |
@@ -97,10 +99,7 @@ The ones you are most likely to change. Every option, with its default, is in
 | `pangolin_dashboard_domain`             | `pangolin.<base domain>`      | The dashboard's host name.                                |
 | `pangolin_server_secret`                | required                      | Pangolin's server secret. Keep it in Vault.               |
 | `pangolin_acme_email`                   | required                      | Where Let's Encrypt sends expiry notices.                 |
-| `pangolin_dir`                          | `/srv/pangolin`               | Where the stack lives on the server.                      |
-| `pangolin_image` and friends            | current releases              | The pinned images. Change one to upgrade or roll back.    |
 | `pangolin_domains`                      | one, `domain1`                | Every base domain. See the recipe before changing it.     |
-| `pangolin_flags`                        | invite-only sign-up           | Pangolin's `flags` section.                               |
 | `pangolin_raw_tcp_ports` / `_udp_ports` | `[]`                          | Ports for raw TCP and UDP resources.                      |
 | `pangolin_bind_address`                 | every address                 | Publish the ports on one address only.                    |
 | `pangolin_http_port`                    | `80`                          | The host port for HTTP; empty publishes none.             |
@@ -128,8 +127,6 @@ On a site's host, with `tasks_from: site`:
 | `pangolin_site_resources`               | `{}`                          | The public resources it serves, as a blueprint's `public-resources`. |
 | `pangolin_site_networks`                | `[]`                          | The Docker networks of the containers they reach.         |
 | `pangolin_site_extra_hosts`             | `{}`                          | Extra host names for Newt, `{name: address}`.             |
-| `pangolin_newt_image`                   | current release               | Newt's image.                                             |
-| `pangolin_site_dir`, `_project_name`, `pangolin_newt_memory_limit` | `/srv/pangolin-site`, `pangolin-site`, `128m` | Where and how it runs. |
 
 ## Managed from code
 
@@ -274,7 +271,7 @@ pangolin_domains:
     base_domain: example.org
 ```
 
-**Email.** Anything Pangolin's `config.yml` accepts goes in the overrides:
+**Email, flags, logs.** Anything Pangolin's `config.yml` accepts goes in the overrides:
 
 ```yaml
 pangolin_config_overrides:
@@ -284,6 +281,10 @@ pangolin_config_overrides:
     smtp_user: pangolin@example.com
     smtp_pass: "{{ vault_smtp_password }}"
     no_reply: pangolin@example.com
+  flags:
+    disable_user_create_org: true      # the other flags keep the role's values
+  app:
+    log_level: debug
 ```
 
 **Sharing 443 with other services**, behind a router that passes TLS through by server name, such as
@@ -315,20 +316,22 @@ takes port 80 reaches Traefik as `pangolin-gerbil-1:80`, with `pangolin_http_por
 self-signed certificate:
 
 ```yaml
-pangolin_traefik_insecure_skip_verify: true
+pangolin_traefik_config_overrides:
+  serversTransport:
+    insecureSkipVerify: true
 ```
 
 ## Upgrading and rolling back
 
-Every version is pinned in [`defaults/main.yml`](defaults/main.yml). [Renovate](https://docs.renovatebot.com/)
+Every version is pinned in [`vars/main.yml`](vars/main.yml). [Renovate](https://docs.renovatebot.com/)
 (`renovate.json`) proposes each update as a pull request, and CI tests it before you merge; install the Renovate
-GitHub app on the repository to turn it on. To upgrade a deployment, change the pins (or update the role) and run the
-playbook. Rolling back is putting the previous pins back.
+GitHub app on the repository to turn it on. To upgrade a deployment, install the role's new
+release and run the playbook. Rolling back is installing the previous one.
 
 A Pangolin upgrade migrates its database, which a rollback does not undo. So before every change of the running stack
 the role dumps the database volume to `/var/backups/compose-app/pangolin/`, keeping the newest three. To restore one,
 stop Pangolin, empty the volume and unpack the dump into it, handing its files to Pangolin's user, so a dump taken
-before 1.4 works too (as root, with the default project name):
+before 1.4 works too (as root):
 
 ```sh
 cd /srv/pangolin
@@ -346,7 +349,7 @@ Pangolin already running as uid 1000, as after files copied in by hand, the depl
 them over, and that recreates Gerbil too, dropping the tunnels for a moment.
 
 Rolling back to 1.3 needs the files handed back to root first, since its Traefik and Pangolin run with no capability
-to read another user's files. As root, with the default project name, then apply the role at v1.3.0:
+to read another user's files. As root, then apply the role at v1.3.0:
 
 ```sh
 cd /srv/pangolin
@@ -371,7 +374,7 @@ docker compose start pangolin
 
 ## Moving an existing install to the role
 
-The role keeps its state in three named volumes of the project `pangolin_project_name`:
+The role keeps its state in three named volumes of the Compose project `pangolin`, and its files in `/srv/pangolin`:
 
 | Volume        | Mounted at                         | Holds                     |
 | ------------- | ---------------------------------- | ------------------------- |
@@ -379,11 +382,13 @@ The role keeps its state in three named volumes of the project `pangolin_project
 | `letsencrypt` | `/letsencrypt` in Traefik          | the certificates          |
 | `gerbil`      | `/var/config` in Gerbil            | Gerbil's WireGuard key    |
 
-**If your install already uses these volumes at these paths**, with the same project name, the role picks them up:
+**If your install already uses these volumes at these paths**, in a project named `pangolin`, the role picks them up:
 
 1. Back up as above, and copy `config/config.yml` somewhere safe.
 2. Put `server.secret` from it into Vault, and your domains and flags into the variables. Keep every domain key.
-3. If containers of local sites join your current network, set `pangolin_network_name` to its name.
+3. If it is not in `/srv/pangolin`, or its network is not named `pangolin`, detach the containers of other stacks from its
+   network, run `docker compose down` in its directory, and move that to `/srv/pangolin`. Attach the containers to the
+   network `pangolin` after the run.
 4. Run the playbook. It replaces `compose.yml` and the Traefik files, and removes any other container of the
    project, such as a Newt or CrowdSec you added by hand.
 5. Delete the old `config/config.yml`: it holds the secret in a world-readable file.
@@ -394,7 +399,7 @@ the state into the volumes before the first run:
 ```sh
 cd /srv/pangolin
 docker compose down
-for v in pangolin letsencrypt gerbil; do docker volume create "pangolin_$v"; done
+for v in pangolin letsencrypt gerbil; do docker volume create --label com.docker.compose.project=pangolin --label "com.docker.compose.volume=$v" "pangolin_$v"; done
 docker run --rm -v "$PWD/config":/old:ro -v pangolin_pangolin:/db -v pangolin_letsencrypt:/le \
   -v pangolin_gerbil:/gerbil alpine sh -c 'cp -a /old/db/. /db/ && cp -a /old/letsencrypt/. /le/ && cp -a /old/key /gerbil/'
 ```
@@ -419,10 +424,10 @@ Pangolin found no database.
 - **Gerbil runs as root, with only `NET_ADMIN`.** WireGuard and its firewall rules need that capability, which Docker
   gives a non-root process only in its bounding set, and neither Gerbil nor `ip` and `iptables` in its image carry it as
   a file capability. The role loads the `wireguard` kernel module on the host, so the container needs no
-  `SYS_MODULE`. Set `pangolin_load_wireguard_module: false` if you manage that yourself.
+  `SYS_MODULE`.
 - **Traefik reads its routes with a token.** Without `traefik.config_token`, Pangolin serves that config, with every
   backend and header value, to anything that reaches its internal port. The role derives the token from the server
-  secret, or takes `pangolin_traefik_config_token`.
+  secret.
 - **Traefik's dashboard API is off.** Upstream's `api.insecure` exposed it to every container on the network.
 - **Health is checked by outcome:** Gerbil is healthy only once its WireGuard interface exists, and CI requests the
   dashboard through Traefik and Badger, which proves the plugin loaded.
@@ -464,7 +469,8 @@ the same on every push, in two scenarios.
   link's page answering;
 - HTTPS on 8443 reached on 443 through a forward, with the default public port: the same, carrying no port;
 - every service past five health checks, each passed, none restarted or out of memory;
-- a volume of the stack's name that Compose did not make refused before anything changed.
+- a volume of the stack's name that Compose did not make, an option 1.6 removed and a stack kept in another directory,
+  each refused before anything changed.
 
 `managed` covers the role managing Pangolin, with the server and a site on one host: prepare makes a root API key the
 way the UI does, with the setup token from the README's command, then:

@@ -1,0 +1,40 @@
+---
+# Release 1.6 removed options, the directories and the projects' names among them. Included with `here`, the project and
+# the directory of the stack about to be deployed.
+- name: Refuse options that no longer exist
+  vars:
+    found: "{{ query('ansible.builtin.varnames', '^(' ~ (_pangolin_removed_options | join('|')) ~ ')$') | sort }}"
+  ansible.builtin.assert:
+    that:
+      - found | length == 0
+    fail_msg: >-
+      Release 1.6.0 removed {{ found | join(', ') }}. Take them out of the inventory; what to do instead is under
+      1.6.0 in the role's CHANGELOG.
+    quiet: true
+
+# Deployed beside a stack kept under another name or directory, this one would start empty, or run on the same ports. A
+# server under another name in another directory is known by its Gerbil; Newts of other sites may run beside this one.
+- name: Look for the stack elsewhere
+  ansible.builtin.command: >-
+    docker ps --all --filter label=com.docker.compose.project --format
+    '{{ '{{' }}.Label "com.docker.compose.project"{{ '}}' }} {{ '{{' }}.Label "com.docker.compose.project.working_dir"{{ '}}' }}|{{ '{{' }}.Image{{ '}}' }}'
+  register: pangolin_projects
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Refuse to deploy beside it
+  vars:
+    elsewhere: >-
+      {{ pangolin_projects.stdout_lines | default([])
+         | select('match', '^(' ~ here.project ~ ' .*|.* ' ~ here.dir ~ '[|].*'
+                  ~ ('|.*[|]fosrl/gerbil:.*' if here.project == _pangolin_project_name else '') ~ ')$')
+         | map('regex_replace', '[|].*$', '') | unique | reject('equalto', here.project ~ ' ' ~ here.dir) | list }}
+  ansible.builtin.assert:
+    that:
+      - elsewhere | length == 0
+    fail_msg: >-
+      The role keeps this stack as the Compose project {{ here.project }} in {{ here.dir }}, but this host has
+      containers of (project, directory) {{ elsewhere | join('; ') }}. If that is this stack, move it first, as under
+      1.6.0 in the role's CHANGELOG.
+    quiet: true

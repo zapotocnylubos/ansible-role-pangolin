@@ -3,41 +3,19 @@
 # at least 8 characters) and pangolin_acme_email.
 pangolin_dashboard_domain: "pangolin.{{ pangolin_base_domain }}"
 
-# The token Traefik reads its routes from Pangolin with. Empty derives one from the server secret.
-pangolin_traefik_config_token: ""
-
-# Where the stack lives on the host, and its Compose project name.
-# The project name also names the Docker volumes; changing it on a running host starts a second stack.
-pangolin_dir: /srv/pangolin
-pangolin_project_name: pangolin
-# The Docker network, which containers of local sites join.
-pangolin_network_name: "{{ pangolin_project_name }}"
-# Its address plan, as Compose's ipam.config, for example to keep addresses free for a container with a fixed one:
+# The address plan of the stack's network, pangolin, as Compose's ipam.config, for example to keep addresses free for
+# a container with a fixed one:
 #   - subnet: 172.30.0.0/24
 #     ip_range: 172.30.0.0/25
 # Set when the network is created: the role refuses to change it on a network that exists.
 pangolin_network_ipam: []
-
-# Images, pinned exactly. Upgrading is changing a pin; rolling back is the previous one.
-# Traefik stays on the minor line Pangolin's own installer ships.
-pangolin_image: fosrl/pangolin:1.28.3
-pangolin_gerbil_image: fosrl/gerbil:1.6.0
-pangolin_traefik_image: traefik:3.7.21
-pangolin_badger_version: v1.8.0
 
 # Pangolin's config.yml. The keys of pangolin_domains are stored in Pangolin's
 # database, so never rename one that is in use.
 pangolin_domains:
   domain1:
     base_domain: "{{ pangolin_base_domain }}"
-pangolin_log_level: info
-pangolin_telemetry: false
-pangolin_flags:
-  require_email_verification: false
-  disable_signup_without_invite: true
-  disable_user_create_org: false
-  allow_raw_resources: true
-# Merged recursively over the generated config.yml, e.g. for email.smtp_*.
+# Merged recursively over the generated config.yml, e.g. for email.smtp_* or flags.
 pangolin_config_overrides: {}
 
 # Published ports. An empty bind address publishes on every address. An empty HTTP or HTTPS port is not published, for
@@ -56,36 +34,19 @@ pangolin_raw_tcp_ports: []
 pangolin_raw_udp_ports: []
 
 # Traefik.
-pangolin_traefik_log_level: INFO
-pangolin_traefik_read_timeout: 30m
 pangolin_acme_ca_server: https://acme-v02.api.letsencrypt.org/directory
 # A Traefik DNS provider name, such as cloudflare, switches from the HTTP to the DNS challenge.
 pangolin_acme_dns_provider: ""
-# Skip TLS verification of every backend Traefik proxies to. Turn on only for
-# resources whose targets serve a self-signed certificate.
-pangolin_traefik_insecure_skip_verify: false
 # Merged recursively over the generated traefik.yml, e.g. for a DNS challenge.
 pangolin_traefik_config_overrides: {}
-# Files Traefik reads, written to /etc/compose-app/<pangolin_project_name>/<name> and mounted at /run/secrets/<name>.
+# Files Traefik reads, written to /etc/compose-app/pangolin/<name> and mounted at /run/secrets/<name>.
 # Point a provider at one with a *_FILE variable in pangolin_traefik_environment.
 pangolin_traefik_secrets: {}
 pangolin_traefik_environment: {}
 
-# Gerbil manages WireGuard in the kernel. The role loads the module on the host,
-# so the container needs no SYS_MODULE capability.
-pangolin_load_wireguard_module: true
-pangolin_gerbil_extra_args: []
-
-# Resource limits and the log Docker keeps on the host per container.
+# Memory limits.
 pangolin_memory_limit: 1g
-pangolin_memory_reservation: 256m
-pangolin_gerbil_memory_limit: 256m
 pangolin_traefik_memory_limit: 512m
-pangolin_log_max_size: 10m
-pangolin_log_max_file: 3
-
-# How long to wait for every service to report healthy.
-pangolin_wait_timeout: 300
 
 # --- Managed from code: the organization, its sites and their resources ----------------------------------------------
 # Pangolin's integration API, published on the host's loopback only: the role manages through it.
@@ -126,9 +87,5 @@ pangolin_site_endpoint: ""
 pangolin_site_resources: {}
 # The Docker networks of the containers the site's resources reach, which Newt joins.
 pangolin_site_networks: []
-pangolin_site_dir: /srv/pangolin-site
-pangolin_site_project_name: pangolin-site
-pangolin_newt_image: fosrl/newt:1.22.2
-pangolin_newt_memory_limit: 128m
 # Extra host names for Newt, {name: address}, as Compose's extra_hosts.
 pangolin_site_extra_hosts: {}
