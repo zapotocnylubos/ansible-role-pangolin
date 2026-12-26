@@ -37,10 +37,10 @@ Add the role and the collections it uses to your `requirements.yml`:
 roles:
   - name: zapotocnylubos.pangolin
     src: git+https://github.com/zapotocnylubos/ansible-role-pangolin.git
-    version: v1.6.0
+    version: v1.6.1
   - name: zapotocnylubos.compose_app
     src: git+https://github.com/zapotocnylubos/ansible-role-compose-app.git
-    version: v1.0.0
+    version: v1.0.3
 
 collections:
   - name: community.docker
@@ -344,7 +344,8 @@ docker compose start pangolin
 Traefik and Pangolin run as uid 1000, and the volumes they write to, `pangolin`, `letsencrypt` and `traefik-plugins`,
 belong to it. A run that finds a file there of another owner, as on the upgrade from 1.3, which ran them as root, stops
 Traefik and Pangolin after its checks, takes the dump, hands the files over and starts them again, which takes as long
-as Pangolin needs to report healthy; Gerbil and its tunnels keep running. When such files turn up under Traefik and
+as Pangolin needs to report healthy; Gerbil and its tunnels keep running, unless the release also brings a new Gerbil,
+which drops the tunnels for a moment. When such files turn up under Traefik and
 Pangolin already running as uid 1000, as after files copied in by hand, the deploy is forced to take the dump and hand
 them over, and that recreates Gerbil too, dropping the tunnels for a moment.
 
@@ -487,8 +488,8 @@ way the UI does, with the setup token from the README's command, then:
 - a wrong key refused before anything changes;
 - idempotence;
 - the upgrade from a managed install of the last release, which ran Traefik and Pangolin as root: the database, the
-  certificates, the site and its resources kept, the files handed over, Gerbil not restarted; then the way back to it,
-  as above, and the upgrade again;
+  certificates, the site and its resources kept, the files handed over, Gerbil of the same image not restarted; then the
+  way back to it, as above, and the upgrade again;
 - every service, Newt's too, past five health checks, each passed, none restarted or out of memory.
 
 ## License

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.6.1 (2026-12-26)
+
+- Traefik 3.7.23, which fixes three vulnerabilities. One lets a client hold connections open on a TCP router that
+  terminates TLS, another exhaust the memory of a proxy that uses the Compress middleware; the role sets up neither,
+  your own resources and overrides may.
+- Gerbil 1.6.1, which no longer loses the mappings of grouped addresses when it shapes traffic.
+- On upgrade, the server dumps Pangolin's database and recreates Gerbil and Traefik: what it publishes is away for
+  seconds, and the sites' tunnels connect again on their own. A site does not change.
+
 ## 1.6.0 (2026-12-23)
 
 Fewer options: 25 are gone. An inventory that sets one is refused before anything changes, with its name; take it out.

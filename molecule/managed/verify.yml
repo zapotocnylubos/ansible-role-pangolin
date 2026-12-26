@@ -378,6 +378,10 @@
     make_key_csrf:
       X-CSRF-Token: x-csrf-protection
     last_release: "{{ lookup('ansible.builtin.env', 'MOLECULE_EPHEMERAL_DIRECTORY') }}/pangolin-v1.3.0"
+    # Its server gets this release's Gerbil, so that Gerbil restarting is the hand-over's doing, not a new image's.
+    last_release_gerbil: >-
+      {{ (lookup('ansible.builtin.file', lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') ~ '/vars/main.yml')
+          | from_yaml)._pangolin_gerbil_image }}
     # The scenario's converge from the controller, with --extra-vars appended.
     verify_apply: >-
       ansible-playbook --inventory {{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}/inventory.yml
@@ -423,6 +427,7 @@
       become: false
       ansible.builtin.command: >-
         {{ verify_apply }} --limit server --extra-vars molecule_role={{ last_release }}
+        --extra-vars pangolin_gerbil_image={{ last_release_gerbil }}
         --extra-vars '{"pangolin_api_key": ""}'
       changed_when: true
 
@@ -432,7 +437,9 @@
     - name: Deploy the last release's server and site, managed
       delegate_to: localhost
       become: false
-      ansible.builtin.command: "{{ verify_apply }} --extra-vars molecule_role={{ last_release }}"
+      ansible.builtin.command: >-
+        {{ verify_apply }} --extra-vars molecule_role={{ last_release }}
+        --extra-vars pangolin_gerbil_image={{ last_release_gerbil }}
       changed_when: true
 
     - name: Request the resource through the last release's tunnel
