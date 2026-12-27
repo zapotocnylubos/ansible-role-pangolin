@@ -33,12 +33,13 @@ services:
       {{ key }}: {{ value | string | replace('$', '$$') | to_json }}
 {% endfor %}
 {% endif %}
+    # Gerbil's network goes with Gerbil when it crashes, and Traefik would answer its own check in what is left of it.
+    # Ended there, it is started again by Docker in the new one.
     healthcheck:
       test:
-        - CMD
-        - traefik
-        - healthcheck
-      interval: 30s
+        - CMD-SHELL
+        - '[ -e /sys/class/net/eth0 ] || kill 1; traefik healthcheck'
+      interval: 10s
       timeout: 5s
       retries: 3
       start_period: 20s

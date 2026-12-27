@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.6.2 (2026-12-27)
+
+- What Pangolin publishes comes back on its own after Gerbil crashes. Traefik shares Gerbil's network and was left in
+  the old one: everything was down, each service healthy, until Traefik was restarted. Its health check now ends it
+  there, and Docker starts it again in the new network.
+- On upgrade, the server dumps Pangolin's database and recreates Traefik: what it publishes is away for seconds. Gerbil
+  and the sites' tunnels keep running.
+
 ## 1.6.1 (2026-12-26)
 
 - Traefik 3.7.23, which fixes three vulnerabilities. One lets a client hold connections open on a TCP router that

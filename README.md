@@ -37,7 +37,7 @@ Add the role and the collections it uses to your `requirements.yml`:
 roles:
   - name: zapotocnylubos.pangolin
     src: git+https://github.com/zapotocnylubos/ansible-role-pangolin.git
-    version: v1.6.1
+    version: v1.6.2
   - name: zapotocnylubos.compose_app
     src: git+https://github.com/zapotocnylubos/ansible-role-compose-app.git
     version: v1.0.3
@@ -412,7 +412,8 @@ Pangolin found no database.
 
 - **Traefik shares Gerbil's network namespace**, as upstream does, so Gerbil publishes every port. Restart the stack with
   `docker compose up -d --force-recreate`, not `docker compose restart`: that restarts Traefik while Gerbil is still
-  down, and Traefik stays stopped.
+  down, and Traefik stays stopped. When Gerbil crashes, that network goes with it: Traefik's health check notices within
+  10 seconds and ends Traefik, which Docker starts again in the new one.
 - **A certificate whose DNS record came late** is retried only after a long while: Traefik does not soon retry an
   HTTP challenge that failed. Once the record resolves, restart Traefik alone, which leaves Gerbil and the tunnels
   running: `docker compose --project-directory /srv/pangolin restart traefik`.
@@ -459,6 +460,7 @@ the same on every push, in two scenarios.
 - Pangolin's configuration readable by root only on the host;
 - Traefik and Pangolin running as uid 1000 on read-only file systems, their volumes theirs, Gerbil as root;
 - the README's `restart traefik`, which leaves Gerbil running while HTTPS answers again;
+- a crash of Gerbil, after which HTTPS answers again on its own;
 - a change to Traefik's files recreating Traefik alone;
 - a dump of the database before a change to the running stack;
 - a file of root's in a volume of the running stack handed over, which recreates Gerbil too;
