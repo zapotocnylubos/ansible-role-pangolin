@@ -17,7 +17,10 @@ _pangolin_site_project_name: pangolin-site
 
 _pangolin_memory_reservation: 256m
 _pangolin_gerbil_memory_limit: 256m
-_pangolin_newt_memory_limit: 128m
+# Newt's packet buffers have no bound and grow with what passes at once: at 128m, one large download had it killed, and
+# every resource of the site away with it. Go frees memory harder near the second value, short of the limit.
+_pangolin_newt_memory_limit: 1g
+_pangolin_newt_go_memory_limit: 800MiB
 
 # Logs Docker keeps on the host per container, and how many seconds to wait for a stack to be healthy.
 _pangolin_log_max_size: 10m

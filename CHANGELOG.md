@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.6.3 (2026-12-27)
+
+- Newt has room for large downloads and uploads. Its memory grows with what passes through it at once, and at its limit
+  of 128 MB a single download of 1 GB had it killed, again and again, with everything else the site publishes away for
+  seconds each time. One such download took it to 232 MB. The limit is now 1 GB, a ceiling and not a reservation, and
+  Newt frees memory harder from 800 MB; many large ones at once can still need more.
+- On upgrade, a site recreates Newt: what it publishes is away for seconds. The server does not change.
+
 ## 1.6.2 (2026-12-27)
 
 - What Pangolin publishes comes back on its own after Gerbil crashes. Traefik shares Gerbil's network and was left in
